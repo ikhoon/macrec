@@ -139,9 +139,24 @@ enum LogBuffer {
     static func countForTest() -> Int { lock.lock(); defer { lock.unlock() }; return lines.count }
 }
 
+/// The clock on every log line, pure so the format is testable (#181: output-silence forensics
+/// died on a 9 MB log that could not tie any line to a wake).
+func elogStamp(_ date: Date, timeZone: TimeZone) -> String {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = timeZone
+    let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+    return String(format: "%04d-%02d-%02d %02d:%02d:%02d",
+                  c.year ?? 0, c.month ?? 0, c.day ?? 0, c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
+}
+
 func elog(_ s: String) {
-    FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
-    LogBuffer.append(s)
+    // Stamp every physical line: multi-line messages exist (a failing post-process dumps child
+    // stderr), and an unstamped continuation line is invisible to clock-anchored grep.
+    let stamp = elogStamp(Date(), timeZone: .current)
+    let line = s.split(separator: "\n", omittingEmptySubsequences: false)
+        .map { "\(stamp) \($0)" }.joined(separator: "\n")
+    FileHandle.standardError.write((line + "\n").data(using: .utf8)!)
+    LogBuffer.append(line)
 }
 
 // MARK: - permissions (preflighting these prevents startCapture() from hanging under launchd)
