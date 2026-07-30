@@ -135,4 +135,15 @@ func audioSelftests(_ check: (String, Bool) -> Void) {
           && tapProbeVerdict(buffers: 0, peak: 0, tonePlayed: true).code == 2         // tone played, nothing came
           && tapProbeVerdict(buffers: 300, peak: 0.0, tonePlayed: true).code == 3     // the tap-mute P0 shape
           && tapProbeVerdict(buffers: 0, peak: 0, tonePlayed: true).line.contains("test tone"))
+    // tap-probe args (#181): --tap-only re-measures the un-bound aggregate #136 rolled back.
+    check("tap-probe args: --tap-only flag, duration, and bad-duration fallback parse",
+          tapProbeOptions(["tap-probe"]) == (6, false, nil)
+          && tapProbeOptions(["tap-probe", "3"]) == (3, false, nil)
+          && tapProbeOptions(["tap-probe", "--tap-only"]) == (6, true, nil)
+          && tapProbeOptions(["tap-probe", "2", "--tap-only"]) == (2, true, nil)
+          && tapProbeOptions(["tap-probe", "--tap-only", "0.2"]) == (1, true, nil)   // <1 s floored
+          && tapProbeOptions(["tap-probe", "abc"]) == (6, false, "abc")
+          && tapProbeOptions(["tap-probe", "inf"]) == (6, false, "inf")     // would probe forever
+          && tapProbeOptions(["tap-probe", "nan"]) == (6, false, "nan")     // would never finish a loop
+          && tapProbeOptions(["tap-probe", "-2"]) == (1, false, nil))       // negative floors to 1 s
 }

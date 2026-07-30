@@ -15,11 +15,15 @@ import Foundation
 /// audio (measured 2026-07-15: 2 s probe in silence → 0 buffers; the same probe with a sound
 /// playing → 369 buffers), so the probe plays its own test tone — via CHILD afplay processes,
 /// because the tap always excludes our own pid. See tapProbeVerdict for the outcomes.
+/// TCC gotcha: run it via launchd (or an already-granted terminal) — a shell without the
+/// System Audio Recording grant gets callbacks full of ZEROS, which reads as "tap muted"
+/// but is only attribution (2026-07-31: three probe runs misread before perm-status told).
 func runTapProbeSubcommand(_ args: [String]) -> Never {
-    if args.count > 1, Double(args[1]) == nil {
-        print("tap-probe: ignoring non-numeric duration '\(args[1])' — using 6s")
+    let opts = tapProbeOptions(args)
+    if let bad = opts.badDuration {
+        print("tap-probe: ignoring non-numeric duration '\(bad)' — using 6s")
     }
-    let secs = max(args.count > 1 ? (Double(args[1]) ?? 6) : 6, 1)   // <1 s can't even play the tone
+    let secs = opts.secs   // <1 s can't even play the tone (floored in tapProbeOptions)
     let lock = NSLock()
     var buffers = 0
     var peak: Float = 0
@@ -30,7 +34,10 @@ func runTapProbeSubcommand(_ args: [String]) -> Never {
             for i in 0..<Int(buf.frameLength) { peak = max(peak, abs(ch[i])) }
         }
     }
-    do { try tap.start() } catch { print("tap-probe: start failed — \(error)"); exit(1) }
+    do { try tap.start(bindOutputDevice: !opts.tapOnly) } catch {
+        print("tap-probe: start failed (\(opts.tapOnly ? "tap-only" : "device-bound")) — \(error)")
+        exit(1)
+    }
     var tonePlayed = false
     var toneErrorShown = false
     let deadline = Date().addingTimeInterval(secs)
@@ -68,8 +75,9 @@ func runTapProbeSubcommand(_ args: [String]) -> Never {
     tap.stop()
     lock.lock(); let b = buffers, p = peak; lock.unlock()
     let v = tapProbeVerdict(buffers: b, peak: p, tonePlayed: tonePlayed)
-    print(String(format: "tap-probe: %.1fs — buffers=%d peak=%.4f tone=%@ → %@",
-                 secs, b, p, tonePlayed ? "played" : "UNPLAYABLE", v.line))
+    print(String(format: "tap-probe(%@): %.1fs — buffers=%d peak=%.4f tone=%@ → %@",
+                 opts.tapOnly ? "tap-only" : "device-bound", secs, b, p,
+                 tonePlayed ? "played" : "UNPLAYABLE", v.line))
     exit(v.code)
 }
 

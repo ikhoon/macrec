@@ -609,6 +609,17 @@ func segFormatter() -> DateFormatter {
 /// version said exactly that and misdiagnosed a healthy tap). Only a missing callback stream WHILE
 /// our own test tone played condemns the aggregate; callbacks carrying only zeros mean the tap
 /// itself is muted/broken (the tap-mute P0's signature). Pure + testable.
+/// tap-probe's arg parse, pure for the selftest. "--tap-only" (#181) builds the aggregate WITHOUT
+/// binding the output device — the shape #136 rolled back; the probe re-measures it on demand.
+func tapProbeOptions(_ args: [String]) -> (secs: Double, tapOnly: Bool, badDuration: String?) {
+    let tapOnly = args.contains("--tap-only")
+    let rest = args.dropFirst().filter { $0 != "--tap-only" }
+    // "inf"/"nan" parse as Double but would run the probe forever / never — bad input, not a duration.
+    let usable = rest.first.flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil }
+    let bad = rest.first != nil && usable == nil ? rest.first : nil
+    return (max(usable ?? 6, 1), tapOnly, bad)
+}
+
 func tapProbeVerdict(buffers: Int, peak: Float, tonePlayed: Bool) -> (line: String, code: Int32) {
     if buffers == 0 {
         return tonePlayed
@@ -636,8 +647,9 @@ final class SystemAudioTap {
     /// set: when the system default output moves, the aggregate keeps pulling the OLD device, so this is
     /// compared against the live default to decide a rebuild.
     private(set) var pinnedOutputUID: String?
-    /// True only when the tap-only aggregate could not start and the old device-bound shape was used —
-    /// the shape that silenced direct playback on a USB DAC (see start()).
+    /// Whether this tap's aggregate bound the default output device as its clock (see start()).
+    /// Device binding is the shape that once silenced direct playback on a USB DAC (#181);
+    /// tap-only is the shape that once delivered zero frames (#136). tap-probe measures both.
     private(set) var deviceBound = false
 
     init(excludeBundleIds: [String], onBuffer: @escaping (AVAudioPCMBuffer) -> Void) {
@@ -645,7 +657,7 @@ final class SystemAudioTap {
         self.onBuffer = onBuffer
     }
 
-    func start() throws {
+    func start(bindOutputDevice: Bool = true) throws {
         stop()   // idempotent
         var exclude: [AudioObjectID] = []
         if let me = Self.processObject(pid: getpid()) { exclude.append(me) }
@@ -669,12 +681,15 @@ final class SystemAudioTap {
 
         let outDevID = defaultOutputDeviceID()
         let outUID = outputDeviceUID(outDevID)
-        pinnedOutputUID = outUID   // remember what we pinned, so a later default-output change is detectable
+        // Remember what we pinned so a later default-output change is detectable; tap-only pins nothing.
+        pinnedOutputUID = bindOutputDevice ? outUID : nil
         // DEVICE-BOUND aggregate (the output device is the aggregate's clock). A tap-only aggregate was
         // tried as the fix for tapped-playback silence and it created and started fine — but its IOProc
-        // delivered nothing: every segment recorded sys≈0 until a real call went untranscribed. The
-        // silence bug was the TAP's mute default, fixed by the explicit .unmuted above, not the device
-        // binding. Measured on this codebase: device binding is required for capture.
+        // delivered nothing: every segment recorded sys≈0 until a real call went untranscribed (#136).
+        // The silence bug was the TAP's mute default, fixed by the explicit .unmuted above, not the
+        // device binding. Re-measured 2026-07-31 on macOS 26.5 (`tap-probe --tap-only`, #181): tap-only
+        // DELIVERS now — but one probe is not production proof, so bindOutputDevice: false stays
+        // diagnostic-only until the engine flip lands behind a silence-detector canary.
         func makeAggregate(bindDevice: Bool) -> [String: Any] {
             var d: [String: Any] = [
                 kAudioAggregateDeviceNameKey: "macrec-tap",
@@ -690,9 +705,9 @@ final class SystemAudioTap {
             }
             return d
         }
-        deviceBound = true
+        deviceBound = bindOutputDevice
         var agg = AudioObjectID(kAudioObjectUnknown)
-        st = AudioHardwareCreateAggregateDevice(makeAggregate(bindDevice: true) as CFDictionary, &agg)
+        st = AudioHardwareCreateAggregateDevice(makeAggregate(bindDevice: bindOutputDevice) as CFDictionary, &agg)
         guard st == noErr, agg != kAudioObjectUnknown else { stop(); throw Self.err("create aggregate", st) }
         aggID = agg
 
@@ -1270,7 +1285,7 @@ func printMacrecHelp() {
       library-snapshot [dir]  render the Library window over fixture data (UI test kit)
       sweep                  run one retention/archive pass (WAV→AAC tiers) and exit
                              [--audio-dir D] [--transcripts-dir D] [--raw-days N] [--keep-days N]
-      tap-probe [secs]       start only the system-audio tap, play a test tone, report whether it
+      tap-probe [secs] [--tap-only]  start only the system-audio tap, play a test tone, report whether it
                              captured (QA; exit 0 = captured, non-zero = see the verdict)
       eval <dir> --engine 'name=cmd {wav}'   score STT engines on your own ko/ja clips — CER
                              where <id>.<lang>.txt ground truth exists, RTF always (see docs)
