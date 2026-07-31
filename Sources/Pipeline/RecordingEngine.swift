@@ -20,6 +20,11 @@ final class RecordingEngine {
     private var outputListenerRegistered = false      // register the default-output listener exactly once
     private var warnedDeadMic = false            // one dead-mic push per engine run (not per hour)
     private var silentSegmentStreak = 0          // consecutive live-mic pure-silence segments (dropped-metric)
+    private var canaryStreakSeconds = 0.0        // consecutive rendering-elsewhere-but-tap-dead seconds (#181)
+    private var canaryLastBuffersIn: Int?        // delivery marker from the previous canary sample
+    private var canaryTask: Task<Void, Never>?
+    /// Injectable for the selftest — production asks the HAL who is rendering, minus the tap's own exclusions.
+    var renderingProbe: ([AudioObjectID]) -> Bool = { SystemAudioTap.anyOtherProcessRenderingOutput(excluding: $0) }
     private var warnedCapturedSilence = false    // one captured-silence push per engine run
     var onTranscriptSaved: ((String) -> Void)?   // (message) — for refreshing UI state
     var onTranscriptURL: ((URL) -> Void)?        // path of the saved transcript file — notification click → open file
@@ -89,6 +94,9 @@ final class RecordingEngine {
                 guard let self, self.running, !self.suspended else { return }
                 if audioCaptureAuthorized() {
                     elog("engine: System Audio Recording granted — rebuilding tap to capture audio")
+                    // A start failure while unauthorized may have condemned tap-only; the grant
+                    // changes the world, so the verdict resets ("the moment the user allows").
+                    self.session.clearTapOnlyCondemnation()
                     _ = await self.session.restartStream()
                     return
                 }
@@ -178,6 +186,41 @@ final class RecordingEngine {
         }
         t.resume()
         timer = t
+        // The tap-only canary (#181): sample every 10 s; two continuous minutes of "other apps are
+        // rendering but the tap captured digital zero" is #136's shape → rebuild device-bound.
+        canaryTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                await self?.canaryTick(sampleSeconds: 10)
+            }
+        }
+    }
+
+    /// One canary sample — internal so the selftest can drive the decision seam directly.
+    func canaryTick(sampleSeconds: Double) async {
+        // Unauthorized taps deliver zeros by TCC, not by shape (waitForAudioGrantThenRestart) —
+        // judging those would condemn tap-only for the run before the user even clicks Allow.
+        guard running, !suspended, session.tapIsTapOnly, audioCaptureAuthorized() else {
+            canaryStreakSeconds = 0
+            canaryLastBuffersIn = nil
+            return
+        }
+        let rec = session.rec
+        let (peak, buffers) = rec.queue.sync { (rec.sysWriter?.peak ?? 0, rec.sysWriter?.buffersIn ?? 0) }
+        let stalled = tapDeliveryStalled(buffersIn: buffers, lastBuffersIn: canaryLastBuffersIn)
+        canaryLastBuffersIn = buffers
+        canaryStreakSeconds = tapOnlyCanaryStreak(prior: canaryStreakSeconds, sampleSeconds: sampleSeconds,
+                                                  othersRendering: renderingProbe(session.liveTapExclusions),
+                                                  sysPeakSinceRotation: peak, deliveryStalled: stalled)
+        guard tapOnlyCanaryCondemns(streakSeconds: canaryStreakSeconds) else { return }
+        elog("engine: tap-only showed no life for \(Int(canaryStreakSeconds))s while other apps rendered"
+            + " — falling back to device-bound (#136 guard)")
+        canaryStreakSeconds = 0
+        canaryLastBuffersIn = nil
+        TapFallback.record()
+        if !(await session.condemnTapOnlyAndRebuild()) {
+            recover()   // the rebuild failed — the existing bounded retry loop owns stream resurrection
+        }
     }
 
     /// Finalize the current segment and stop the stream (called on shutdown). The trailing partial
@@ -185,6 +228,7 @@ final class RecordingEngine {
     func stop() async {
         running = false   // set first so the stream-stopped event during shutdown doesn't trigger recover()
         timer?.cancel(); timer = nil
+        canaryTask?.cancel(); canaryTask = nil
         let seg = await session.stop()
         if let seg = seg {
             try? FileManager.default.removeItem(at: seg.sysURL)
