@@ -590,6 +590,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         h.digestRanToday = Pref.explicit(Pref.dailyDigestLastRun, "") == todayString()
         h.outageSeconds = RecorderHeartbeat.outageForToday()
         h.capturedSilenceToday = CaptureSilence.detectedToday()
+        h.tapFallbackToday = TapFallback.detectedToday()
         h.notificationsDenied = notifDenied
         h.now = Date()
         return h

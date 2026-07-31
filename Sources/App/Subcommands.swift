@@ -284,6 +284,7 @@ func runTodaySnapshotSubcommand(_ args: [String]) -> Never {
     i.digestEnabled = true; i.digestTime = "20:00"
     i.notificationsDenied = true   // #33: exercise the "Notifications off" warn row + its Settings… button
     i.capturedSilenceToday = true  // dropped-metric: exercise the "Recorded silence earlier" warn row
+    i.tapFallbackToday = true      // #181: exercise the "System-audio capture fell back" warn row
     TodayWindow.shared.loadFixtureForTest(todayHealth(i))
     // BOTH appearances; a missing mode FAILS rather than passing on partial output.
     var files: [URL] = []

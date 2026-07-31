@@ -146,4 +146,35 @@ func audioSelftests(_ check: (String, Bool) -> Void) {
           && tapProbeOptions(["tap-probe", "inf"]) == (6, false, "inf")     // would probe forever
           && tapProbeOptions(["tap-probe", "nan"]) == (6, false, "nan")     // would never finish a loop
           && tapProbeOptions(["tap-probe", "-2"]) == (1, false, nil))       // negative floors to 1 s
+    // The tap-only canary (#181): the #136 shape — others rendering, tap showing no life — must
+    // condemn after two sustained minutes; a quiet machine or ANY captured signal never does.
+    check("tap-only canary: streak grows only on rendering-without-life, resets on either exit",
+          tapOnlyCanaryStreak(prior: 0, sampleSeconds: 10, othersRendering: true,
+                              sysPeakSinceRotation: 0, deliveryStalled: false) == 10
+          && tapOnlyCanaryStreak(prior: 110, sampleSeconds: 10, othersRendering: true,
+                                 sysPeakSinceRotation: 0, deliveryStalled: false) == 120
+          && tapOnlyCanaryStreak(prior: 110, sampleSeconds: 10, othersRendering: false,
+                                 sysPeakSinceRotation: 0, deliveryStalled: false) == 0      // quiet machine
+          && tapOnlyCanaryStreak(prior: 110, sampleSeconds: 10, othersRendering: true,
+                                 sysPeakSinceRotation: 0.11, deliveryStalled: false) == 0   // healthy capture
+          // A tap that DIES mid-segment after healthy audio: peak stays high but delivery froze —
+          // the monotonic segment peak alone was blind to this until the next rotation.
+          && tapOnlyCanaryStreak(prior: 110, sampleSeconds: 10, othersRendering: true,
+                                 sysPeakSinceRotation: 0.9, deliveryStalled: true) == 120)
+    check("tap-only canary: delivery stalls only on an UNCHANGED buffer count between samples",
+          tapDeliveryStalled(buffersIn: 4000, lastBuffersIn: 4000)
+          && !tapDeliveryStalled(buffersIn: 4100, lastBuffersIn: 4000)   // flowing
+          && !tapDeliveryStalled(buffersIn: 12, lastBuffersIn: 4000)     // rotation's fresh writer
+          && !tapDeliveryStalled(buffersIn: 0, lastBuffersIn: nil))      // first sample judges nothing
+    check("tap-only canary: condemns at two minutes, not before",
+          !tapOnlyCanaryCondemns(streakSeconds: 110)
+          && tapOnlyCanaryCondemns(streakSeconds: 120)
+          && tapOnlyCanaryCondemns(streakSeconds: 3600))
+    // The fallback stamp is day-keyed like CaptureSilence: today's verdict surfaces today only.
+    let fbNow = Date(timeIntervalSince1970: 1_785_400_000)
+    TapFallback.record(now: fbNow)
+    check("tap-only canary: fallback stamp is day-keyed (today yes, two days on no)",
+          TapFallback.detectedToday(now: fbNow)
+          && !TapFallback.detectedToday(now: fbNow.addingTimeInterval(86400 * 2)))
+    Pref.d.removeObject(forKey: Pref.tapFallbackAt)
 }

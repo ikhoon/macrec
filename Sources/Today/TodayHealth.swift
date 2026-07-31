@@ -39,6 +39,7 @@ struct HealthInputs {
     // A run's live mic scored pure silence across consecutive segments earlier today (muted/dead
     // input) — everything was discarded and nothing transcribed. Day-keyed; clears the next day.
     var capturedSilenceToday = false
+    var tapFallbackToday = false
     // macOS notification authorization is DEFINITIVELY denied (not merely undetermined). When it is, the
     // outage/health push alerts silently never arrive — the user must be told in-app, or they trust a
     // safety net that isn't there. Default false (assume ok until the async query says otherwise).
@@ -112,6 +113,13 @@ func todayHealth(_ i: HealthInputs) -> [HealthRow] {
     if i.capturedSilenceToday {
         rows.append(HealthRow(group: "Capture", title: "Recorded silence earlier",
                               detail: "Some recording earlier today captured no mic audio at all — a muted or wrong input device drops every segment. Check Sound → Input; open the log for details.",
+                              level: .warn, action: .showLog, suppressBackgroundAlert: true))
+    }
+    // The tap-only canary condemned the unbound capture and re-bound the output device (#181's
+    // #136 guard). Recording is healthy NOW; this surfaces that the safer shape gave way today.
+    if i.tapFallbackToday {
+        rows.append(HealthRow(group: "Capture", title: "System-audio capture fell back",
+                              detail: "The unbound capture stopped delivering while other apps were playing, so recording re-bound the output device for this run. Open the log for details.",
                               level: .warn, action: .showLog, suppressBackgroundAlert: true))
     }
 

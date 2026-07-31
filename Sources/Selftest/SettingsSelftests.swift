@@ -384,7 +384,11 @@ func settingsSelftests(_ check: (String, Bool) -> Void) {
     check("audio: a default-output change makes the live tap stale (mid-meeting output switch was silent)",
           tapOutputIsStale(current: "BlackHole2ch", live: "BuiltInSpeakerDevice")
           && tapOutputIsStale(current: nil, live: "BuiltInSpeakerDevice")
-          && !tapOutputIsStale(current: "Same", live: "Same"))
+          && !tapOutputIsStale(current: "Same", live: "Same")
+          // tap-only pins nothing (#181): a nil live UID must NEVER read as stale, or the engine
+          // would rebuild the tap on every periodic check.
+          && !tapOutputIsStale(current: "AnyDevice", live: nil)
+          && !tapOutputIsStale(current: nil, live: nil))
     check("audio: shouldRebuildTap fires on EITHER an exclusion OR an output drift (not just exclusions)",
           shouldRebuildTap(currentExclusions: [111], liveExclusions: [111],
                            currentOutputUID: "BlackHole2ch", liveOutputUID: "BuiltInSpeaker")   // output only
