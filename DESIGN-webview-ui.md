@@ -103,6 +103,14 @@ with the same fixtures before the old path is deleted.
   offscreen (async `takeSnapshot` after a JS ready flag; `snapshotIsBlank` refuses a blank), and (b) the navigation policy as a
   pure decision function. Deliverable: side-by-side PNGs of one fixture summary — old `NSTextView` vs new HTML — plus go/no-go
   notes folded back into this doc.
+
+  **W0 result (2026-08-03, branch `webview-w0`): GO.** (a) proven — an offscreen borderless window + `takeSnapshot`
+  after `didFinish` + 0.3 s renders real pixels in both appearances; `snapshotIsBlank` gated all four shots, none blank.
+  (b) landed — `webNavigationDecision` (pure, selftested) wired into the spike's `WKNavigationDelegate`. Visual verdict
+  from `webview-spike <dir>`: the HTML side wins outright — constrained measure, real task checkboxes, rules-only table,
+  warm tokens coherent across appearances. W1 starts from the spike's `WebDetail.swift`. One honest caveat: the spike's
+  old-side render used a bare `NSTextView` without `LibraryWindow`'s mono `linkTextAttributes`, so its blue links
+  overstate the gap — the shipping pane draws links ink-colored.
 - **W1 — Summary renders in the webview.** `HTMLRender` + assets + `DetailWebView`; Transcript stays on the old path this PR.
   Ports the pure-function selftests; snapshot harness gains the async webview path; the PNG set goes through the standard
   3→3→2 critique rounds at several widths and both appearances.

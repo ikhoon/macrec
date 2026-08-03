@@ -1,0 +1,309 @@
+import AppKit
+import WebKit
+
+// MARK: - W0 spike: the detail document as local HTML (DESIGN-webview-ui.md)
+
+// Proves the two gating unknowns before W1 commits: (1) an offscreen WKWebView can be snapshotted
+// (snapshotIsBlank refuses a blank), (2) the navigation policy is a pure, selftestable decision.
+// The markdown subset here covers the snapshot fixture; the full MarkdownRender contract ports in W1.
+
+/// Where a navigation may go. Pure — the WKNavigationDelegate just executes this verdict (#181-style
+/// selftested decision; the webview must NEVER touch the network, see DESIGN-webview-ui.md §2).
+enum WebNavDecision: Equatable {
+    case allowLocal      // file: inside the bundle or the user's data folders
+    case openExternally  // hand to NSWorkspace (default browser / mail / obsidian)
+    case deny
+}
+
+func webNavigationDecision(scheme: String?, fileInAllowedRoot: Bool) -> WebNavDecision {
+    switch scheme?.lowercased() {
+    case "file": return fileInAllowedRoot ? .allowLocal : .deny
+    case "about": return .allowLocal            // loadHTMLString's initial about:blank
+    case "http", "https", "mailto", "obsidian": return .openExternally
+    default: return .deny
+    }
+}
+
+enum WebDetail {
+    /// Design tokens + document styles, inlined for the spike (W1 moves these to bundled files).
+    /// Warm paper + ink, amber accent, ~68ch measure, system stack — both appearances.
+    static let css = """
+    :root {
+      color-scheme: light dark;
+      --paper: #FBFAF6; --ink: #201C16; --muted: #6E675C; --faint: #A39A8C;
+      --accent: #A97B33; --rule: rgba(60, 50, 30, 0.14); --card: rgba(60, 50, 30, 0.05);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --paper: #201E1B; --ink: #E9E4DB; --muted: #A79E90; --faint: #6E675C;
+              --accent: #D2A055; --rule: rgba(233, 228, 219, 0.14); --card: rgba(233, 228, 219, 0.06); }
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { background: var(--paper); }
+    body {
+      font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+      color: var(--ink); max-width: 42.5em; padding: 40px 48px 64px;
+      -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
+    }
+    h1 { font-size: 1.9em; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 0.5em; }
+    h2 { font-size: 1.25em; font-weight: 650; letter-spacing: -0.01em; margin: 1.7em 0 0.6em; }
+    h3 { font-size: 1.05em; font-weight: 600; margin: 1.4em 0 0.4em; }
+    p, ul, ol { margin-bottom: 0.7em; }
+    ul, ol { padding-left: 1.4em; }
+    li { margin: 0.22em 0; }
+    li > ul, li > ol { margin: 0.22em 0 0; }
+    a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent);
+        text-underline-offset: 2.5px; text-decoration-thickness: 1px; }
+    blockquote { color: var(--muted); border-left: 2.5px solid var(--rule);
+                 padding-left: 0.9em; margin-bottom: 0.9em; }
+    code { font: 0.86em ui-monospace, "SF Mono", Menlo, monospace;
+           background: var(--card); border-radius: 4px; padding: 0.12em 0.36em; }
+    pre { background: var(--card); border-radius: 8px; padding: 0.8em 1em; margin-bottom: 0.9em;
+          overflow-x: auto; }
+    pre code { background: none; padding: 0; }
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.4em 0; }
+    table { border-collapse: collapse; margin: 0.4em 0 1em; min-width: 60%; }
+    th { text-align: left; font-weight: 650; font-size: 0.92em;
+         border-bottom: 1.5px solid var(--rule); padding: 0.35em 1.4em 0.35em 0; }
+    td { border-bottom: 0.5px solid var(--rule); padding: 0.42em 1.4em 0.42em 0; font-size: 0.95em; }
+    ul.tasks { list-style: none; padding-left: 0.2em; }
+    ul.tasks li { padding-left: 1.55em; position: relative; }
+    ul.tasks li::before {
+      content: ""; position: absolute; left: 0; top: 0.34em; width: 0.85em; height: 0.85em;
+      border: 1.5px solid var(--faint); border-radius: 4px;
+    }
+    ul.tasks li.done { color: var(--muted); }
+    ul.tasks li.done::before {
+      background: var(--accent); border-color: var(--accent);
+      content: "✓"; color: var(--paper); font-size: 0.7em; line-height: 1.35;
+      text-align: center; width: 1.21em; height: 1.21em;
+    }
+    .stamp { font: 0.84em ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
+             margin-right: 0.5em; }
+    .say { margin-bottom: 0.35em; }
+    em { font-style: oblique 9deg; }  /* CJK fallback fonts carry no italic face */
+    """
+
+    /// The spike's markdown → HTML body. Escapes source HTML first (pasted content can never
+    /// inject markup or reference a remote resource — the §2 contract), then renders the subset
+    /// the snapshot fixture exercises.
+    static func renderBody(_ md: String) -> String {
+        var out: [String] = []
+        var listStack: [String] = []   // open list tags: "ul" | "ol" | "tasks"
+        var inFence = false
+        var fenceBuf: [String] = []
+        let lines = md.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var i = 0
+
+        func closeLists(to depth: Int = 0) {
+            while listStack.count > depth {
+                let t = listStack.removeLast()
+                out.append(t == "ol" ? "</ol>" : "</ul>")
+            }
+        }
+        func openList(_ tag: String, cls: String? = nil) {
+            out.append(tag == "ol" ? "<ol>" : (cls.map { "<ul class=\"\($0)\">" } ?? "<ul>"))
+            listStack.append(cls ?? tag)
+        }
+
+        while i < lines.count {
+            let raw = lines[i]
+            i += 1
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") {
+                if inFence {
+                    out.append("<pre><code>" + fenceBuf.joined(separator: "\n") + "</code></pre>")
+                    fenceBuf = []
+                }
+                inFence.toggle()
+                continue
+            }
+            if inFence { fenceBuf.append(esc(raw)); continue }
+            if line.isEmpty { closeLists(); continue }
+            if line.count >= 3, Set(line) == ["-"] || Set(line) == ["*"] { closeLists(); out.append("<hr>"); continue }
+            if let h = headingLevel(line) {
+                closeLists()
+                out.append("<h\(h)>" + inline(String(line.dropFirst(h + 1))) + "</h\(h)>")
+                continue
+            }
+            if line.hasPrefix("> ") || line == ">" {
+                closeLists()
+                out.append("<blockquote>" + inline(String(line.dropFirst(line == ">" ? 1 : 2))) + "</blockquote>")
+                continue
+            }
+            // Transcript stamp line: "[HH:MM:SS] Speaker: text" — mono stamp, no seek link in the spike.
+            if let r = line.range(of: #"^\[\d{2}:\d{2}:\d{2}\]"#, options: .regularExpression) {
+                closeLists()
+                let stamp = String(line[r])
+                out.append("<div class=\"say\"><span class=\"stamp\">" + esc(stamp) + "</span>"
+                    + inline(String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)) + "</div>")
+                continue
+            }
+            // Pipe table: header row + |---| separator, body rows until the first non-| line.
+            if line.contains("|"), i < lines.count, isTableSeparator(lines[i].trimmingCharacters(in: .whitespaces)) {
+                closeLists()
+                var html = "<table><tr>" + cells(line).map { "<th>\(inline($0))</th>" }.joined() + "</tr>"
+                i += 1   // skip separator
+                while i < lines.count {
+                    let t = lines[i].trimmingCharacters(in: .whitespaces)
+                    guard t.contains("|"), !t.isEmpty else { break }
+                    html += "<tr>" + cells(t).map { "<td>\(inline($0))</td>" }.joined() + "</tr>"
+                    i += 1
+                }
+                out.append(html + "</table>")
+                continue
+            }
+            if let item = listItem(raw) {
+                if let box = taskBox(item.text) {
+                    if listStack.last != "tasks" { closeLists(); openList("ul", cls: "tasks") }
+                    out.append("<li class=\"\(box.checked ? "done" : "open")\">" + inline(box.text) + "</li>")
+                    continue
+                }
+                let want = item.level + 1
+                if listStack.count < want {
+                    while listStack.count < want { openList(item.ordered ? "ol" : "ul") }
+                } else if listStack.count > want {
+                    closeLists(to: want)
+                }
+                out.append("<li>" + inline(item.text) + "</li>")
+                continue
+            }
+            closeLists()
+            out.append("<p>" + inline(line) + "</p>")
+        }
+        closeLists()
+        return out.joined(separator: "\n")
+    }
+
+    static func page(_ md: String) -> String {
+        // CSP: no network, ever (§2). Inline style is the spike's own; everything else is denied.
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
+            + "<style>\(css)</style>\n" + renderBody(md)
+    }
+
+    // MARK: parsing helpers (spike-scoped; W1 ports MarkdownRender's full contract + fixtures)
+
+    private static func esc(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    private static func headingLevel(_ s: String) -> Int? {
+        let h = s.prefix(while: { $0 == "#" }).count
+        return (h >= 1 && h <= 6 && s.dropFirst(h).first == " ") ? h : nil
+    }
+
+    private static func isTableSeparator(_ s: String) -> Bool {
+        let cs = cells(s)
+        return !cs.isEmpty && cs.allSatisfy { $0.contains("-") && $0.allSatisfy { "-:".contains($0) } }
+    }
+
+    private static func cells(_ s: String) -> [String] {
+        var t = s
+        if t.hasPrefix("|") { t.removeFirst() }
+        if t.hasSuffix("|") { t.removeLast() }
+        return t.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func listItem(_ raw: String) -> (level: Int, ordered: Bool, text: String)? {
+        let spaces = raw.prefix(while: { $0 == " " }).count
+        let rest = String(raw.dropFirst(spaces))
+        if rest.count >= 2, "-*+".contains(rest.first!), rest.dropFirst().first == " " {
+            return (spaces / 2, false, String(rest.dropFirst(2)))
+        }
+        let digits = rest.prefix(while: \.isNumber)
+        if !digits.isEmpty, digits.count <= 3 {
+            let after = rest.dropFirst(digits.count)
+            if after.first == "." || after.first == ")", after.dropFirst().first == " " {
+                return (spaces / 2, true, String(after.dropFirst(2)))
+            }
+        }
+        return nil
+    }
+
+    private static func taskBox(_ s: String) -> (checked: Bool, text: String)? {
+        if s.hasPrefix("[ ] ") { return (false, String(s.dropFirst(4))) }
+        if s.hasPrefix("[x] ") || s.hasPrefix("[X] ") { return (true, String(s.dropFirst(4))) }
+        return nil
+    }
+
+    /// Inline styling on an ESCAPED line: code span, [text](url), **bold**, *italic*, bare URL.
+    static func inline(_ s: String) -> String {
+        var t = esc(s)
+        t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
+        t = regex(t, #"\[([^\]]+)\]\(([^)\s]+)\)"#) { m in
+            let scheme = URL(string: m[1])?.scheme
+            // The spike renders only allowlisted-scheme links as anchors; everything else stays text.
+            switch webNavigationDecision(scheme: scheme, fileInAllowedRoot: true) {
+            case .deny: return m[0]
+            default: return "<a href=\"\(m[1])\">\(m[0])</a>"
+            }
+        }
+        t = regex(t, #"\*\*([^*]+)\*\*"#) { "<strong>\($0[0])</strong>" }
+        t = regex(t, #"(?<![\w*])\*([^*]+)\*(?![\w*])"#) { "<em>\($0[0])</em>" }
+        t = regex(t, #"(?<!["=\w])(https?://[A-Za-z0-9\-._~:/?#@!$&'+,;=%]+)"#) { "<a href=\"\($0[0])\">\($0[0])</a>" }
+        return t
+    }
+
+    private static func regex(_ s: String, _ pattern: String, _ replace: ([String]) -> String) -> String {
+        guard let rx = try? NSRegularExpression(pattern: pattern) else { return s }
+        let ns = s as NSString
+        var out = ""
+        var pos = 0
+        for m in rx.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: pos, length: m.range.location - pos))
+            var groups: [String] = []
+            for g in 1..<m.numberOfRanges where m.range(at: g).location != NSNotFound {
+                groups.append(ns.substring(with: m.range(at: g)))
+            }
+            out += replace(groups)
+            pos = m.range.location + m.range.length
+        }
+        out += ns.substring(from: pos)
+        return out
+    }
+}
+
+// MARK: - offscreen WKWebView snapshot harness (the W0 risk under test)
+
+final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
+    private var window: NSWindow!
+    private var web: WKWebView!
+    private var completion: ((NSImage?) -> Void)?
+
+    /// Renders `html` at `size` in an offscreen borderless window and snapshots it.
+    /// Async — pump the run loop until the callback fires.
+    func render(html: String, size: NSSize, appearance: NSAppearance.Name, done: @escaping (NSImage?) -> Void) {
+        completion = done
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        // Far offscreen (borderless windows are not constrained onto a screen), never activated.
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        let conf = WKWebViewConfiguration()
+        web = WKWebView(frame: NSRect(origin: .zero, size: size), configuration: conf)
+        web.navigationDelegate = self
+        window.contentView = web
+        window.orderFrontRegardless()
+        web.loadHTMLString(html, baseURL: nil)
+    }
+
+    func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
+        // One extra beat lets layout/paint settle before the snapshot.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            let cfg = WKSnapshotConfiguration()
+            webView.takeSnapshot(with: cfg) { image, _ in
+                self?.window.orderOut(nil)
+                self?.completion?(image)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        switch webNavigationDecision(scheme: action.request.url?.scheme, fileInAllowedRoot: true) {
+        case .allowLocal: decisionHandler(.allow)
+        case .openExternally, .deny: decisionHandler(.cancel)
+        }
+    }
+}

@@ -1415,6 +1415,7 @@ public enum App {
 
         // Diagnostic / UI-test-kit subcommands — bodies live in Sources/App/Subcommands.swift.
         if args.first == "tap-probe" { runTapProbeSubcommand(args) }
+        if args.first == "webview-spike" { runWebviewSpikeSubcommand(args) }
         if args.first == "sweep" { runSweepSubcommand(args) }
         if args.first == "settings-snapshot" { runSettingsSnapshotSubcommand(args) }
         if args.first == "library-snapshot" { runLibrarySnapshotSubcommand(args) }

@@ -126,6 +126,45 @@ func runSettingsSnapshotSubcommand(_ args: [String]) -> Never {
     exit(files.isEmpty ? 1 : 0)
 }
 
+/// The snapshot fixture document — exercises the whole markdown subset. Shared by
+/// library-snapshot and the W0 webview spike so both render the SAME content.
+enum SnapshotFixture {
+    static let md = """
+# project kickoff
+
+> Auto-transcribed fixture (speakers: Me = microphone, Them = system audio).
+
+- Time: 2026-03-02 14:00–15:00 (60 min)
+- Audio: [recording](library-fixture.wav) · Model: `ggml-fixture.bin`
+- Docs: https://example.com/kickoff-notes
+
+## Decisions
+
+1. Ship **increment one** first, polish later.
+2. Keep the tray menu; the desktop window is additive.
+   - nested detail line
+
+## Action items
+
+- [ ] draft the rollout plan — alex
+- [x] book the follow-up — sam
+
+| Owner | Item | Due |
+|---|---|---|
+| alex | rollout plan | Fri |
+| sam | follow-up | done |
+
+## Transcript
+
+[14:01:12] Me: 킥오프 시작하겠습니다.
+[14:01:30] Them: *좋습니다* — 아젠다부터 볼까요?
+
+```
+raw block: -::~:~:: pasted calendar art must stay verbatim ::~:~::-
+```
+"""
+}
+
 /// library-snapshot <dir> — render the Library window over FIXTURE data to a PNG. Fixture-only on
 /// purpose: a snapshot must never leak real meeting names, and the harness must not read the
 /// user's vault.
@@ -142,40 +181,7 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
     // The fixture entries all point at these files — give the preview pane something to
     // show that exercises the whole markdown subset, and a real (generated) wav so the
     // player bar proves its wiring with an actual duration.
-    let fixtureMD = """
-    # project kickoff
-
-    > Auto-transcribed fixture (speakers: Me = microphone, Them = system audio).
-
-    - Time: 2026-03-02 14:00–15:00 (60 min)
-    - Audio: [recording](library-fixture.wav) · Model: `ggml-fixture.bin`
-    - Docs: https://example.com/kickoff-notes
-
-    ## Decisions
-
-    1. Ship **increment one** first, polish later.
-    2. Keep the tray menu; the desktop window is additive.
-       - nested detail line
-
-    ## Action items
-
-    - [ ] draft the rollout plan — alex
-    - [x] book the follow-up — sam
-
-    | Owner | Item | Due |
-    |---|---|---|
-    | alex | rollout plan | Fri |
-    | sam | follow-up | done |
-
-    ## Transcript
-
-    [14:01:12] Me: 킥오프 시작하겠습니다.
-    [14:01:30] Them: *좋습니다* — 아젠다부터 볼까요?
-
-    ```
-    raw block: -::~:~:: pasted calendar art must stay verbatim ::~:~::-
-    ```
-    """
+    let fixtureMD = SnapshotFixture.md
     try? fixtureMD.write(toFile: "/tmp/library-fixture.md", atomically: true, encoding: .utf8)
     if let w = try? SourceWriter(url: URL(fileURLWithPath: "/tmp/library-fixture.wav")),
        let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
@@ -357,4 +363,70 @@ func runIconSnapshotSubcommand(_ args: [String]) -> Never {
     }
     print(wrote == 0 ? "icon-snapshot: FAILED" : "icon-snapshot: \(wrote) states → \(dir.path)")
     exit(wrote == 0 ? 1 : 0)
+}
+
+/// webview-spike <dir> — W0 (DESIGN-webview-ui.md): render the snapshot fixture BOTH ways at the
+/// same size and both appearances — the shipping NSTextView/MarkdownRender path vs the spike's
+/// WKWebView/HTML path — and prove an offscreen webview snapshot is real (snapshotIsBlank gates).
+@MainActor
+func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
+    let dir = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/macrec-webview-spike")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
+    let size = NSSize(width: 780, height: 1080)
+    var pending = 0
+    var failed = false
+    func save(_ image: NSImage?, _ name: String) {
+        defer { pending -= 1 }
+        guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+              !snapshotIsBlank(rep), let png = rep.representation(using: .png, properties: [:]) else {
+            print("webview-spike: \(name) BLANK or FAILED")
+            failed = true
+            return
+        }
+        try? png.write(to: dir.appendingPathComponent(name))
+        print("webview-spike: \(name) ✓")
+    }
+    // The OLD side: MarkdownRender → NSTextView, per-appearance window so semantic colors resolve.
+    for (mode, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        pending += 1
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                         styleMask: .borderless, backing: .buffered, defer: false)
+        w.appearance = NSAppearance(named: name)
+        NSApp.appearance = NSAppearance(named: name)
+        let tv = NSTextView(frame: NSRect(origin: .zero, size: size))
+        tv.textContainerInset = NSSize(width: 44, height: 40)
+        tv.backgroundColor = .textBackgroundColor
+        tv.textStorage?.setAttributedString(
+            MarkdownRender.render(SnapshotFixture.md, baseURL: nil, transcriptStart: nil))
+        w.contentView = tv
+        w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        w.orderFrontRegardless()
+        if let lm = tv.layoutManager, let tc = tv.textContainer { lm.ensureLayout(for: tc) }
+        if let rep = tv.bitmapImageRepForCachingDisplay(in: tv.bounds) {
+            tv.cacheDisplay(in: tv.bounds, to: rep)
+            let img = NSImage(size: size)
+            img.addRepresentation(rep)
+            save(img, "old-\(mode).png")
+        } else {
+            save(nil, "old-\(mode).png")
+        }
+        w.orderOut(nil)
+    }
+    // The NEW side: the same markdown through WebDetail, snapshotted offscreen — the risk under test.
+    let html = WebDetail.page(SnapshotFixture.md)
+    try? html.write(to: dir.appendingPathComponent("detail.html"), atomically: true, encoding: .utf8)
+    let light = WebSpikeRenderer()
+    let dark = WebSpikeRenderer()
+    pending += 2
+    light.render(html: html, size: size, appearance: .aqua) { save($0, "web-light.png") }
+    dark.render(html: html, size: size, appearance: .darkAqua) { save($0, "web-dark.png") }
+    let deadline = Date().addingTimeInterval(20)
+    while pending > 0, Date() < deadline {
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
+    }
+    if pending > 0 { print("webview-spike: TIMED OUT with \(pending) renders outstanding"); failed = true }
+    print(failed ? "webview-spike: FAILED" : "webview-spike: 4 shots → \(dir.path)")
+    exit(failed ? 1 : 0)
 }
