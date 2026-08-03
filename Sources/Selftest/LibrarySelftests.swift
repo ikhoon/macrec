@@ -507,6 +507,13 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("a | b\n|---|\nx").contains("<table>")   // 2 cells vs 1 — no grid
                   && WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains("<td>d</td>")
                   && !WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains(">e<"))   // ragged truncates
+        check("webdetail: head metadata clusters, preamble chips, speakers get their column",
+              WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("<dl class=\"meta\">")
+                  && WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("class=\"note\"")
+                  && WebDetail.renderBody("## S\n> quoted").contains("<blockquote>")   // real quotes stay quotes
+                  && !WebDetail.renderBody("## S\n> quoted").contains("note")
+                  && WebDetail.renderBody("[14:01:12] Me: hello").contains("<span class=\"who\">Me</span>")
+                  && !WebDetail.renderBody("- just a sentence\n- another plain one").contains("<dl"))
         check("webdetail: the Summary reading view — and only it — takes the web surface",
               libraryDocIsWebSurface(pickerHidden: false, segment: 0, showingSummaryFile: true)
                   && !libraryDocIsWebSurface(pickerHidden: false, segment: 1, showingSummaryFile: true)   // transcript

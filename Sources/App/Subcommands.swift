@@ -435,14 +435,20 @@ func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
         }
         w.orderOut(nil)
     }
-    // The NEW side: the same markdown through WebDetail, snapshotted offscreen — the risk under test.
+    // The NEW side: the same markdown through WebDetail, snapshotted offscreen — the risk under
+    // test. THREE widths per appearance: a single size hid real breakage on the month grid once.
     let html = WebDetail.page(SnapshotFixture.md)
     try? html.write(to: dir.appendingPathComponent("detail.html"), atomically: true, encoding: .utf8)
-    let light = WebSpikeRenderer()
-    let dark = WebSpikeRenderer()
-    pending += 2
-    light.render(html: html, size: size, appearance: .aqua) { save($0, "web-light.png") }
-    dark.render(html: html, size: size, appearance: .darkAqua) { save($0, "web-dark.png") }
+    var renderers: [WebSpikeRenderer] = []   // keep them alive until their callbacks fire
+    for width in [560, 840, 1280] {
+        for (label, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            pending += 1
+            let r = WebSpikeRenderer()
+            renderers.append(r)
+            r.render(html: html, size: NSSize(width: CGFloat(width), height: size.height),
+                     appearance: name) { save($0, "web-\(label)-w\(width).png") }
+        }
+    }
     let deadline = Date().addingTimeInterval(20)
     while pending > 0, Date() < deadline {
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))

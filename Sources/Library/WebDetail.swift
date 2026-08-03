@@ -30,57 +30,74 @@ enum WebDetail {
     static let css = """
     :root {
       color-scheme: light dark;
-      --paper: #FBFAF6; --ink: #201C16; --muted: #6E675C; --faint: #A39A8C;
-      --accent: #A97B33; --rule: rgba(60, 50, 30, 0.14); --card: rgba(60, 50, 30, 0.05);
+      --paper: #F7F3EA; --ink: #201C16; --muted: #6E675C; --faint: #A39A8C;
+      --accent: #90692B; --rule: rgba(60, 50, 30, 0.24); --card: rgba(60, 50, 30, 0.07);
     }
     @media (prefers-color-scheme: dark) {
       :root { --paper: #201E1B; --ink: #E9E4DB; --muted: #A79E90; --faint: #6E675C;
-              --accent: #D2A055; --rule: rgba(233, 228, 219, 0.14); --card: rgba(233, 228, 219, 0.06); }
+              --accent: #D2A055; --rule: rgba(233, 228, 219, 0.20); --card: rgba(233, 228, 219, 0.06); }
     }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html { background: var(--paper); }
     body {
       font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
-      color: var(--ink); max-width: 42.5em; padding: 40px 48px 64px;
+      color: var(--ink); max-width: 42.5em; margin-inline: auto;
+      padding: 40px clamp(20px, 5vw, 48px) 64px;
       -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
     }
-    h1 { font-size: 1.9em; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 0.5em; }
-    h2 { font-size: 1.25em; font-weight: 650; letter-spacing: -0.01em; margin: 1.7em 0 0.6em; }
+    h1 { font-size: 2.1em; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 0.65em; }
+    h2 { font-size: 1.25em; font-weight: 650; letter-spacing: -0.01em; margin: 1.7em 0 0.6em;
+         display: inline-block; border-bottom: 2px solid var(--accent); padding-bottom: 0.15em; }
     h3 { font-size: 1.05em; font-weight: 600; margin: 1.4em 0 0.4em; }
     p, ul, ol { margin-bottom: 0.7em; }
     ul, ol { padding-left: 1.4em; }
+    ul, ul ul { list-style-type: disc; }
+    li::marker { color: var(--faint); }
     li { margin: 0.22em 0; }
     li > ul, li > ol { margin: 0.22em 0 0; }
     a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent);
         text-underline-offset: 2.5px; text-decoration-thickness: 1px; }
     blockquote { color: var(--muted); border-left: 2.5px solid var(--rule);
                  padding-left: 0.9em; margin-bottom: 0.9em; }
-    code { font: 0.86em ui-monospace, "SF Mono", Menlo, monospace;
+    blockquote.note { display: block; border-left: none; font-size: 0.92em;
+                      background: var(--card); border-radius: 8px; padding: 0.6em 0.85em;
+                      margin-bottom: 1.1em; }
+    blockquote.note::before { content: "✦ "; color: var(--accent); }
+    dl.meta { display: grid; grid-template-columns: auto 1fr; gap: 0.3em 1.1em; margin: 0 0 1.5em; }
+    dl.meta dt { color: var(--muted); font-size: 0.74em; font-weight: 650;
+                 text-transform: uppercase; letter-spacing: 0.06em; padding-top: 0.28em; }
+    dl.meta dd { margin: 0; }
+    code { font: 0.9em ui-monospace, "SF Mono", Menlo, monospace;
            background: var(--card); border-radius: 4px; padding: 0.12em 0.36em; }
-    pre { background: var(--card); border-radius: 8px; padding: 0.8em 1em; margin-bottom: 0.9em;
-          overflow-x: auto; }
+    pre { background: var(--card); border-radius: 8px; padding: 0.8em 1em; margin: 0.9em 0;
+          white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
     pre code { background: none; padding: 0; }
     hr { border: 0; border-top: 1px solid var(--rule); margin: 1.4em 0; }
-    table { border-collapse: collapse; margin: 0.4em 0 1em; min-width: 60%; }
+    table { border-collapse: collapse; margin: 0.4em 0 1em; }
     th { text-align: left; font-weight: 650; font-size: 0.92em;
-         border-bottom: 1.5px solid var(--rule); padding: 0.35em 1.4em 0.35em 0; }
-    td { border-bottom: 0.5px solid var(--rule); padding: 0.42em 1.4em 0.42em 0; font-size: 0.95em; }
+         border-bottom: 1.5px solid var(--accent); padding: 0.35em 1.4em 0.35em 0; }
+    td { border-bottom: 1px solid var(--rule); padding: 0.42em 1.4em 0.42em 0; font-size: 0.92em; }
     ul.tasks { list-style: none; padding-left: 0.2em; }
     ul.tasks li { padding-left: 1.55em; position: relative; }
     ul.tasks li::before {
-      content: ""; position: absolute; left: 0; top: 0.34em; width: 0.85em; height: 0.85em;
+      content: ""; position: absolute; left: 0; top: 0.28em; width: 1em; height: 1em;
       border: 1.5px solid var(--faint); border-radius: 4px;
     }
-    ul.tasks li.done { color: var(--muted); }
+    ul.tasks li.done { color: var(--muted); text-decoration: line-through;
+                       text-decoration-color: var(--faint); text-decoration-thickness: 1px; }
     ul.tasks li.done::before {
       background: var(--accent); border-color: var(--accent);
-      content: "✓"; color: var(--paper); font-size: 0.7em; line-height: 1.35;
-      text-align: center; width: 1.21em; height: 1.21em;
+      content: "✓"; color: var(--paper); font-size: 0.72em; line-height: 1.5;
+      text-align: center;
     }
-    .stamp { font: 0.84em ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
-             margin-right: 0.5em; }
-    .say { margin-bottom: 0.35em; }
-    em { font-style: oblique 9deg; }  /* CJK fallback fonts carry no italic face */
+    .say { display: grid; grid-template-columns: max-content max-content 1fr; column-gap: 0.7em;
+           align-items: baseline; margin-bottom: 0.35em; }
+    .stamp { font: 0.84em ui-monospace, "SF Mono", Menlo, monospace; color: var(--faint);
+             font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .who { font-weight: 600; min-width: 3.2em; }
+    .say .text { min-width: 0; }
+    em { font-style: normal; text-decoration: underline dotted var(--accent);
+         text-underline-offset: 3px; }  /* CJK has no italic face — a shear reads as a font bug */
     """
 
     /// The spike's markdown → HTML body. Escapes source HTML first (pasted content can never
@@ -92,6 +109,7 @@ enum WebDetail {
         var out: [String] = []
         var listStack: [String] = []   // open list tags: "ul" | "ol" | "tasks"
         var inFence = false
+        var sawSection = false         // head-of-document treatments end at the first ## section
         var fenceBuf: [String] = []
         let lines = md.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var i = 0
@@ -124,20 +142,31 @@ enum WebDetail {
             if line.count >= 3, Set(line) == ["-"] || Set(line) == ["*"] { closeLists(); out.append("<hr>"); continue }
             if let h = headingLevel(line) {
                 closeLists()
+                if h >= 2 { sawSection = true }
                 out.append("<h\(h)>" + inline(String(line.dropFirst(h + 1))) + "</h\(h)>")
                 continue
             }
             if line.hasPrefix("> ") || line == ">" {
                 closeLists()
-                out.append("<blockquote>" + inline(String(line.dropFirst(line == ">" ? 1 : 2))) + "</blockquote>")
+                // Before the first section, a quote is the summarizer's own preamble — a callout
+                // chip, not "someone being quoted" (design round 1: semantic false cognate).
+                let cls = sawSection ? "" : " class=\"note\""
+                out.append("<blockquote\(cls)>" + inline(String(line.dropFirst(line == ">" ? 1 : 2))) + "</blockquote>")
                 continue
             }
-            // Transcript stamp line: "[HH:MM:SS] Speaker: text" — mono stamp, no seek link in the spike.
+            // Transcript stamp line: "[HH:MM:SS] Speaker: text" — stamp/speaker/text columns.
             if let r = line.range(of: #"^\[\d{2}:\d{2}:\d{2}\]"#, options: .regularExpression) {
                 closeLists()
                 let stamp = String(line[r])
+                var rest = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                var who = ""
+                if let w = rest.range(of: #"^\S{1,12}:"#, options: .regularExpression) {
+                    who = String(rest[w].dropLast())
+                    rest = String(rest[w.upperBound...]).trimmingCharacters(in: .whitespaces)
+                }
                 out.append("<div class=\"say\"><span class=\"stamp\">" + esc(stamp) + "</span>"
-                    + inline(String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)) + "</div>")
+                    + "<span class=\"who\">" + inline(who) + "</span>"
+                    + "<span class=\"text\">" + inline(rest) + "</span></div>")
                 continue
             }
             // Pipe table: a |-row becomes one only when the NEXT line is a separator with a MATCHING
@@ -163,6 +192,16 @@ enum WebDetail {
                 continue
             }
             if let item = listItem(raw) {
+                // The summarizer's head block — consecutive "Label: value" bullets before any
+                // section — is metadata, not content: render a key-value cluster (design round 1).
+                if !sawSection, listStack.isEmpty, !item.ordered, item.level == 0,
+                   taskBox(item.text) == nil, let pairs = metaRun(startingAt: i - 1, lines: lines) {
+                    out.append("<dl class=\"meta\">" + pairs.map {
+                        "<div><dt>\(inline($0.0))</dt><dd>\(inline($0.1))</dd></div>"
+                    }.joined() + "</dl>")
+                    i = i - 1 + pairs.count
+                    continue
+                }
                 if let box = taskBox(item.text) {
                     if listStack.last != "tasks" { closeLists(); openList("ul", cls: "tasks") }
                     out.append("<li class=\"\(box.checked ? "done" : "open")\">" + inline(box.text) + "</li>")
@@ -230,6 +269,23 @@ enum WebDetail {
             }
         }
         return nil
+    }
+
+    /// The document-head metadata run: EVERY consecutive plain bullet must split as a short
+    /// "Label: value" or the whole run stays a real list. Two pairs minimum — one lone pair is
+    /// more likely a sentence with a colon. Pure.
+    static func metaRun(startingAt idx: Int, lines: [String]) -> [(String, String)]? {
+        var pairs: [(String, String)] = []
+        var j = idx
+        while j < lines.count, let it = listItem(lines[j]), it.level == 0, !it.ordered,
+              taskBox(it.text) == nil {
+            guard let c = it.text.range(of: ": "),
+                  it.text.distance(from: it.text.startIndex, to: c.lowerBound) <= 14
+            else { return nil }
+            pairs.append((String(it.text[..<c.lowerBound]), String(it.text[c.upperBound...])))
+            j += 1
+        }
+        return pairs.count >= 2 ? pairs : nil
     }
 
     private static func taskBox(_ s: String) -> (checked: Bool, text: String)? {
