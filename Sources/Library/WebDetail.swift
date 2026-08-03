@@ -30,19 +30,19 @@ enum WebDetail {
     static let css = """
     :root {
       color-scheme: light dark;
-      --paper: #F7F3EA; --ink: #201C16; --muted: #6E675C; --faint: #A39A8C;
-      --accent: #90692B; --rule: rgba(60, 50, 30, 0.24); --card: rgba(60, 50, 30, 0.07);
+      --paper: #F7F3EA; --ink: #201C16; --muted: #6E675C; --faint: #96897A;
+      --accent: #85601F; --rule: rgba(60, 50, 30, 0.24); --card: rgba(60, 50, 30, 0.10);
     }
     @media (prefers-color-scheme: dark) {
-      :root { --paper: #201E1B; --ink: #E9E4DB; --muted: #A79E90; --faint: #6E675C;
-              --accent: #D2A055; --rule: rgba(233, 228, 219, 0.20); --card: rgba(233, 228, 219, 0.06); }
+      :root { --paper: #201E1B; --ink: #E9E4DB; --muted: #A79E90; --faint: #7D7568;
+              --accent: #D2A055; --rule: rgba(233, 228, 219, 0.20); --card: rgba(233, 228, 219, 0.09); }
     }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html { background: var(--paper); }
     body {
       font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
       color: var(--ink); max-width: 42.5em; margin-inline: auto;
-      padding: 40px clamp(20px, 5vw, 48px) 64px;
+      padding: 40px clamp(20px, 7.5vw, 48px) 64px;
       -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
     }
     h1 { font-size: 2.1em; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 0.65em; }
@@ -60,15 +60,19 @@ enum WebDetail {
     blockquote { color: var(--muted); border-left: 2.5px solid var(--rule);
                  padding-left: 0.9em; margin-bottom: 0.9em; }
     blockquote.note { display: block; border-left: none; font-size: 0.92em;
-                      background: var(--card); border-radius: 8px; padding: 0.6em 0.85em;
+                      background: var(--card); border-radius: 8px;
+                      padding: 0.6em 0.85em 0.6em calc(0.85em + 1.15em); text-indent: -1.15em;
                       margin-bottom: 1.1em; }
     blockquote.note::before { content: "✦ "; color: var(--accent); }
-    dl.meta { display: grid; grid-template-columns: auto 1fr; gap: 0.3em 1.1em; margin: 0 0 1.5em; }
+    dl.meta { display: flex; flex-wrap: wrap; column-gap: 1.4em; row-gap: 0.55em; margin: 0 0 1.5em; }
+    dl.meta > div { flex: 1 1 12em; min-width: 0; }
+    dl.meta + h2 { margin-top: 1.1em; }
     dl.meta dt { color: var(--muted); font-size: 0.74em; font-weight: 650;
                  text-transform: uppercase; letter-spacing: 0.06em; padding-top: 0.28em; }
     dl.meta dd { margin: 0; }
     code { font: 0.9em ui-monospace, "SF Mono", Menlo, monospace;
-           background: var(--card); border-radius: 4px; padding: 0.12em 0.36em; }
+           background: var(--card); border-radius: 4px; padding: 0.12em 0.36em;
+           -webkit-box-decoration-break: clone; box-decoration-break: clone; }
     pre { background: var(--card); border-radius: 8px; padding: 0.8em 1em; margin: 0.9em 0;
           white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
     pre code { background: none; padding: 0; }
@@ -197,7 +201,7 @@ enum WebDetail {
                 if !sawSection, listStack.isEmpty, !item.ordered, item.level == 0,
                    taskBox(item.text) == nil, let pairs = metaRun(startingAt: i - 1, lines: lines) {
                     out.append("<dl class=\"meta\">" + pairs.map {
-                        "<div><dt>\(inline($0.0))</dt><dd>\(inline($0.1))</dd></div>"
+                        "<div><dt>\(inline($0.0))</dt><dd>\(metaValue($0.1))</dd></div>"
                     }.joined() + "</dl>")
                     i = i - 1 + pairs.count
                     continue
@@ -269,6 +273,16 @@ enum WebDetail {
             }
         }
         return nil
+    }
+
+    /// Meta values are art-directed like their labels: a bare URL keeps its link but shows
+    /// "example.com/page", not the scheme (design round 2 — the last untouched string).
+    static func metaValue(_ s: String) -> String {
+        let html = inline(s)
+        guard let rx = try? NSRegularExpression(pattern: "(<a href=\"[^\"]+\">)https?://") else { return html }
+        let ns = html as NSString
+        return rx.stringByReplacingMatches(in: html, range: NSRange(location: 0, length: ns.length),
+                                           withTemplate: "$1")
     }
 
     /// The document-head metadata run: EVERY consecutive plain bullet must split as a short

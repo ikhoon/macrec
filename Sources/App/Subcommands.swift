@@ -449,6 +449,40 @@ func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
                      appearance: name) { save($0, "web-\(label)-w\(width).png") }
         }
     }
+    // Stress document: odd meta count, a 12-turn mixed-language transcript, long wrapped lines —
+    // the fixture's two tidy turns can't show whether the rhythm holds on a REAL meeting.
+    let stress = """
+    # weekly sync — voice pipeline
+
+    > Auto-transcribed fixture (speakers: Me = microphone, Them = system audio).
+
+    - Time: 2026-03-09 10:00–11:00 (60 min)
+    - Model: `large-v3`
+    - Docs: https://example.com/pipeline-notes
+
+    ## Transcript
+
+    [10:00:04] Me: 지난주에 이야기한 스트리밍 파이프라인 개선안부터 볼까요? 지연이 컸던 부분이 어디였는지 먼저 정리해 주시면 좋겠습니다.
+    [10:00:21] Them: The main regression came from the resampler — we were converting twice on the hot path, once in the tap and once in the writer.
+    [10:00:39] Me: 두 번 변환이면 CPU도 CPU지만 버퍼 정렬이 어긋날 수 있겠네요. *특히* 48k에서 16k로 내릴 때요.
+    [10:00:58] Them: Right. I moved the conversion into the writer only, and the tap now hands through the device format untouched.
+    [10:01:15] Me: 좋습니다. 그럼 에코 캔슬러 쪽 레퍼런스 타이밍은 어떻게 맞추셨어요?
+    [10:01:33] Them: The reference tap feeds the canceller before the filtered mix — ordering is guaranteed by the queue, not by timestamps.
+    [10:01:52] Me: 큐 순서 보장이면 타임스탬프 드리프트 걱정은 없겠네요. 다음 주까지 실측 한번 돌려보고 결과 공유 부탁드립니다.
+    [10:02:10] Them: Will do. One more thing — the summary prompt occasionally drops the attendee list when the calendar has no matching event.
+    [10:02:29] Me: 그건 제가 프롬프트 쪽을 볼게요. 캘린더 매칭이 없을 때의 폴백 문구가 애매했던 기억이 나요.
+    [10:02:47] Them: Thanks. Last item: retention — the archive tier kicked in a day early on the 1st, worth a look at the day-boundary math.
+    [10:03:05] Me: 월경계 off-by-one이면 예전에 고친 적 있는 패턴이네요. 회귀 테스트가 안 잡았다면 테스트부터 추가하겠습니다.
+    [10:03:24] Them: Perfect. That's everything from my side.
+    """
+    let stressHTML = WebDetail.page(stress)
+    for (label, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        pending += 1
+        let r = WebSpikeRenderer()
+        renderers.append(r)
+        r.render(html: stressHTML, size: NSSize(width: 840, height: 1400),
+                 appearance: name) { save($0, "web-stress-\(label).png") }
+    }
     let deadline = Date().addingTimeInterval(20)
     while pending > 0, Date() < deadline {
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
