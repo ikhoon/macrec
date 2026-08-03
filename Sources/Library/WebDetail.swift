@@ -87,6 +87,8 @@ enum WebDetail {
     /// inject markup or reference a remote resource — the §2 contract), then renders the subset
     /// the snapshot fixture exercises.
     static func renderBody(_ md: String) -> String {
+        // Same cap as MarkdownRender: a megabyte file renders as escaped plain text, never styled.
+        guard md.count <= MarkdownRender.renderCap else { return "<pre>" + esc(md) + "</pre>" }
         var out: [String] = []
         var listStack: [String] = []   // open list tags: "ul" | "ol" | "tasks"
         var inFence = false
@@ -138,15 +140,23 @@ enum WebDetail {
                     + inline(String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)) + "</div>")
                 continue
             }
-            // Pipe table: header row + |---| separator, body rows until the first non-| line.
-            if line.contains("|"), i < lines.count, isTableSeparator(lines[i].trimmingCharacters(in: .whitespaces)) {
+            // Pipe table: a |-row becomes one only when the NEXT line is a separator with a MATCHING
+            // cell count (MarkdownRender's gate — prose with a stray "|" never turns into a grid).
+            // Ragged body rows pad/truncate to the header's width.
+            if line.contains("|"), i < lines.count,
+               isTableSeparator(lines[i].trimmingCharacters(in: .whitespaces)),
+               cells(lines[i].trimmingCharacters(in: .whitespaces)).count == cells(line).count {
                 closeLists()
+                let width = cells(line).count
                 var html = "<table><tr>" + cells(line).map { "<th>\(inline($0))</th>" }.joined() + "</tr>"
                 i += 1   // skip separator
                 while i < lines.count {
                     let t = lines[i].trimmingCharacters(in: .whitespaces)
                     guard t.contains("|"), !t.isEmpty else { break }
-                    html += "<tr>" + cells(t).map { "<td>\(inline($0))</td>" }.joined() + "</tr>"
+                    var row = cells(t)
+                    row = row.count < width ? row + Array(repeating: "", count: width - row.count)
+                        : Array(row.prefix(width))
+                    html += "<tr>" + row.map { "<td>\(inline($0))</td>" }.joined() + "</tr>"
                     i += 1
                 }
                 out.append(html + "</table>")
@@ -159,11 +169,12 @@ enum WebDetail {
                     continue
                 }
                 let want = item.level + 1
-                if listStack.count < want {
-                    while listStack.count < want { openList(item.ordered ? "ol" : "ul") }
-                } else if listStack.count > want {
-                    closeLists(to: want)
-                }
+                let desired = item.ordered ? "ol" : "ul"
+                if listStack.count > want { closeLists(to: want) }
+                // A type change at the same depth (bullets → numbered) closes and reopens the level —
+                // without this, "1. numbered" lands as a <li> inside the previous <ul>.
+                if listStack.count == want, listStack.last != desired { closeLists(to: want - 1) }
+                while listStack.count < want { openList(desired) }
                 out.append("<li>" + inline(item.text) + "</li>")
                 continue
             }
@@ -229,6 +240,9 @@ enum WebDetail {
 
     /// Inline styling on an ESCAPED line: code span, [text](url), **bold**, *italic*, bare URL.
     static func inline(_ s: String) -> String {
+        // MarkdownRender's guard, same constant: pathological bracket floods backtrack
+        // quadratically, and no real document has a 4k-char LINE that needs styling.
+        guard s.count <= MarkdownRender.inlineLineCap else { return esc(s) }
         var t = esc(s)
         t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
         t = regex(t, #"\[([^\]]+)\]\(([^)\s]+)\)"#) { m in
@@ -241,7 +255,16 @@ enum WebDetail {
         }
         t = regex(t, #"\*\*([^*]+)\*\*"#) { "<strong>\($0[0])</strong>" }
         t = regex(t, #"(?<![\w*])\*([^*]+)\*(?![\w*])"#) { "<em>\($0[0])</em>" }
-        t = regex(t, #"(?<!["=\w])(https?://[A-Za-z0-9\-._~:/?#@!$&'+,;=%]+)"#) { "<a href=\"\($0[0])\">\($0[0])</a>" }
+        t = regex(t, #"(?<!["=\w])(https?://[A-Za-z0-9\-._~:/?#@!$&'+,;=%]+)"#) { m in
+            // Sentence punctuation glued to a bare URL stays prose (Korean particles never ride along).
+            var url = m[0]
+            var trailing = ""
+            while let last = url.last, ".,;:!?".contains(last) {
+                trailing = String(last) + trailing
+                url.removeLast()
+            }
+            return "<a href=\"\(url)\">\(url)</a>" + trailing
+        }
         return t
     }
 

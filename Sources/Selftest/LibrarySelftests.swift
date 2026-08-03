@@ -491,6 +491,27 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         check("markdown: fences show verbatim mono content without the fence markers",
               fenced.string.contains("raw -::~ art") && !fenced.string.contains("```")
                   && (fontAt(fenced, "raw -::~ art")?.fontDescriptor.symbolicTraits.contains(.monoSpace) ?? false))
+        // W1 (DESIGN-webview-ui.md §4): the HTML renderer honors the SAME earned contract, asserted
+        // on its HTML output — structure, gates, escapes — with the incident shapes.
+        let wh = WebDetail.renderBody(md)
+        check("webdetail: headings/lists/bold/code render, markers consumed, hostile HTML stays inert",
+              wh.contains("<h1>Title</h1>") && wh.contains("<h2>Section</h2>")
+                  && wh.contains("<strong>bold</strong>") && wh.contains("<code>code</code>")
+                  && wh.contains("<ol>") && !wh.contains("**")
+                  && !WebDetail.renderBody("<img src=http://evil/x onerror=hack>").contains("<img")
+                  && WebDetail.renderBody("<img src=http://evil/x onerror=hack>").contains("&lt;img"))
+        check("webdetail: CRLF normalizes, seek stamp beats the table branch, cell-count gates tables",
+              WebDetail.renderBody("# A\r\n> q\r\n").contains("<h1>A</h1>")
+                  && WebDetail.renderBody("[14:01:12] Me: a | b\n|---|---|").contains("class=\"stamp\"")
+                  && !WebDetail.renderBody("[14:01:12] Me: a | b\n|---|---|").contains("<table>")
+                  && !WebDetail.renderBody("a | b\n|---|\nx").contains("<table>")   // 2 cells vs 1 — no grid
+                  && WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains("<td>d</td>")
+                  && !WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains(">e<"))   // ragged truncates
+        check("webdetail: caps hold — megabyte docs go plain <pre>, bracket-flood lines skip styling",
+              WebDetail.renderBody(String(repeating: "x", count: MarkdownRender.renderCap + 1)).hasPrefix("<pre>")
+                  && !WebDetail.inline(String(repeating: "[", count: MarkdownRender.inlineLineCap + 1)).contains("<")
+                  && WebDetail.inline("see https://ok.example/p. next").contains("href=\"https://ok.example/p\"")
+                  && WebDetail.inline("see https://ok.example/p. next").contains("</a>. next"))
         // Review-round regressions, pinned: CRLF files (EventKit notes / Windows-authored docs),
         // language-tagged fences, one level of parens in link URLs, the scheme allowlist, and the
         // bracket flood that made the inline regex quadratic (33 s at 40k chars before the cap).
