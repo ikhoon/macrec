@@ -307,6 +307,7 @@ enum Pref {
     static let recorderOutageSeconds = "recorderOutageSeconds"  // how long that outage lasted (seconds)
     static let watchdogQuitRequested = "watchdogQuitRequested"  // #36b: set on a deliberate Quit → the watchdog leaves it dead
     static let capturedSilenceAt = "capturedSilenceAt"    // epoch a run's live mic scored pure silence across consecutive segments; day-keyed
+    static let tapFallbackAt = "tapFallbackAt"            // epoch the tap-only canary condemned the aggregate and fell back to device-bound (#181); day-keyed
     static let appearanceMode = "appearanceMode"          // "system" | "light" | "dark" — NSApp.appearance override
     static let libraryViewMode = "libraryViewMode"        // "list" | "month" — the Library presentation toggle
     static let postProcessCmd = "postProcessCmd"        // freeform command ("" = off)
@@ -793,6 +794,26 @@ final class SystemAudioTap {
         return s
     }
 
+    /// Is any process besides ours actively rendering output right now? Signal level alone cannot
+    /// split dead-tap from idle-machine (CaptureSilence.swift) — but the HAL knows who is rendering
+    /// (kAudioProcessPropertyIsRunningOutput), and rendering-elsewhere + digital zero here can (#181).
+    static func anyOtherProcessRenderingOutput(excluding: [AudioObjectID]) -> Bool {
+        let me = processObject(pid: getpid())
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunningOutput,
+                                              mScope: kAudioObjectPropertyScopeGlobal,
+                                              mElement: kAudioObjectPropertyElementMain)
+        // `excluding` = the tap's own exclusion set: an excluded app rendering is a stretch the
+        // tap is SUPPOSED to capture nothing of — counting it would condemn a healthy tap.
+        for p in audioProcesses() where p.objectID != me && !excluding.contains(p.objectID) {
+            var running: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            if AudioObjectGetPropertyData(p.objectID, &addr, 0, nil, &size, &running) == noErr, running != 0 {
+                return true
+            }
+        }
+        return false
+    }
+
     private static func processObject(pid: pid_t) -> AudioObjectID? {
         var pidVar = pid
         var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
@@ -833,6 +854,11 @@ func shouldStartReferenceTap(echoReduceEnabled: Bool, hasExcludedApps: Bool) -> 
 /// Owns the live audio capture — the system-audio tap(s) + mic — feeding the writers and echo canceller.
 final class CaptureSession {
     private var tap: SystemAudioTap?
+    /// #181: this run's canary verdict. False = taps run tap-only (no hold on the physical output
+    /// device — the device-bound shape can preserve a USB DAC's post-wake wedge and silence the
+    /// speakers). True = tap-only failed to start or delivered zero while others rendered (#136's
+    /// shape), so every (re)build for the rest of the run binds the device. Reset by app restart.
+    private(set) var tapOnlyCondemned = false
     /// A second tap that excludes ONLY our own process — the full speaker mix — feeding the echo
     /// canceller the far-end signal it needs. The transcript's `tap` above still omits excludeBundleIds,
     /// so what gets recorded is unchanged; this only exists while echo reduction is on.
@@ -872,15 +898,44 @@ final class CaptureSession {
             return
         }
         let t = SystemAudioTap(excludeBundleIds: excludeBundleIds) { [weak self] buf in self?.rec.appendSys(buf) }
-        try t.start()
+        // Snapshot the verdict once: the canary can condemn concurrently, and the reference tap
+        // must ship the SAME bind shape as the main tap it pairs with.
+        var bindDevice = tapOnlyCondemned
+        if bindDevice {
+            try t.start()
+        } else {
+            do { try t.start(bindOutputDevice: false) } catch {
+                elog("engine: tap-only aggregate failed to start (\(error)) — device-bound for this run")
+                tapOnlyCondemned = true
+                bindDevice = true
+                try t.start()
+            }
+        }
         tap = t
-        try startReferenceTap()
+        try startReferenceTap(bindDevice: bindDevice)
     }
+
+    /// Is the live transcript tap running unbound? The canary only judges this shape.
+    var tapIsTapOnly: Bool { tap?.deviceBound == false }
+
+    /// The live tap's frozen exclusion set — the canary's rendering probe must not count these.
+    var liveTapExclusions: [AudioObjectID] { tap?.matchedExclusions ?? [] }
+
+    /// The canary's verdict (#136 guard): condemn tap-only for the rest of the run and rebuild
+    /// everything device-bound. Returns the rebuild result.
+    func condemnTapOnlyAndRebuild() async -> Bool {
+        tapOnlyCondemned = true
+        return await restartStream()
+    }
+
+    /// The TCC grant arriving resets the verdict: a condemnation earned while unauthorized judged
+    /// the permission, not the aggregate shape (canaryTick never judges unauthorized taps).
+    func clearTapOnlyCondemnation() { tapOnlyCondemned = false }
 
     /// The AEC reference tap: the full speaker mix (only our own pid excluded), feeding the echo
     /// canceller so it can cancel even an app the transcript tap leaves out. Only while echo reduction
     /// is on; a failure here degrades to the filtered reference rather than killing capture.
-    private func startReferenceTap() throws {
+    private func startReferenceTap(bindDevice: Bool) throws {
         referenceTap?.stop(); referenceTap = nil
         // Filtered mix owns the reference until a full-mix tap is proven live — so any window where the
         // filtered tap is already delivering but the reference tap isn't up yet falls back correctly.
@@ -891,7 +946,8 @@ final class CaptureSession {
         // Hand the reference to the full-mix tap BEFORE it can fire, so appendSys yields first and the two
         // never push the same instant (a double feed corrupts the FIFO pairing). Revert if start fails.
         rec.referenceComesFromFullMixTap = true
-        do { try r.start(); referenceTap = r }
+        // Same bind shape as the main tap it pairs with (snapshotted by startTap).
+        do { try r.start(bindOutputDevice: bindDevice); referenceTap = r }
         catch {
             rec.referenceComesFromFullMixTap = false
             elog("engine: AEC reference tap failed (\(error)) — falling back to the filtered mix")
@@ -1014,7 +1070,11 @@ func tapExclusionIsStale(current: [AudioObjectID], live: [AudioObjectID]) -> Boo
 /// output device; when the system default output changes (headphones, a virtual/BlackHole device, a
 /// per-app router like SoundSource) the frozen aggregate keeps pulling from the OLD device and the tap
 /// goes silent or captures the wrong mix. Pure + selftested.
-func tapOutputIsStale(current: String?, live: String?) -> Bool { current != live }
+/// nil `live` = the tap pinned no device (tap-only, #181): output moves can never stale it.
+func tapOutputIsStale(current: String?, live: String?) -> Bool {
+    guard let live else { return false }
+    return current != live
+}
 
 /// Rebuild the live tap when EITHER the excluded-process set OR the pinned output device has drifted — a
 /// `CATapDescription` + private aggregate freeze BOTH, so neither self-heals. The exclusion guard used to
