@@ -330,3 +330,39 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
         }
     }
 }
+
+/// Which surface shows the current document — ONE decision for visibility and routing (the
+/// enablement-and-action rule): the web surface renders exactly the SUMMARY reading view.
+/// Transcript (seek links) and plain/audio messages stay on the NSTextView until W2.
+func libraryDocIsWebSurface(pickerHidden: Bool, segment: Int, showingSummaryFile: Bool) -> Bool {
+    !pickerHidden && segment == 0 && showingSummaryFile
+}
+
+/// The Library detail's web surface (W1: Summary only).
+final class DetailWebView: WKWebView, WKNavigationDelegate {
+    init() {
+        super.init(frame: .zero, configuration: WKWebViewConfiguration())
+        navigationDelegate = self
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.defaultLow, for: .vertical)
+    }
+
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("nib-less") }
+
+    func show(markdown: String) { loadHTMLString(WebDetail.page(markdown), baseURL: nil) }
+
+    func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // W1 loads documents via loadHTMLString (no file base): local files are not reachable yet,
+        // so fileInAllowedRoot is false until W2 wires baseURL + the data-folder allowlist.
+        switch webNavigationDecision(scheme: action.request.url?.scheme, fileInAllowedRoot: false) {
+        case .allowLocal:
+            decisionHandler(.allow)
+        case .openExternally:
+            if let u = action.request.url { NSWorkspace.shared.open(u) }
+            decisionHandler(.cancel)
+        case .deny:
+            decisionHandler(.cancel)
+        }
+    }
+}

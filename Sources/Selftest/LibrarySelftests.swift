@@ -507,6 +507,11 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("a | b\n|---|\nx").contains("<table>")   // 2 cells vs 1 — no grid
                   && WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains("<td>d</td>")
                   && !WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains(">e<"))   // ragged truncates
+        check("webdetail: the Summary reading view — and only it — takes the web surface",
+              libraryDocIsWebSurface(pickerHidden: false, segment: 0, showingSummaryFile: true)
+                  && !libraryDocIsWebSurface(pickerHidden: false, segment: 1, showingSummaryFile: true)   // transcript
+                  && !libraryDocIsWebSurface(pickerHidden: true, segment: 0, showingSummaryFile: true)    // no picker (audio/standalone)
+                  && !libraryDocIsWebSurface(pickerHidden: false, segment: 0, showingSummaryFile: false)) // summary absent
         check("webdetail: caps hold — megabyte docs go plain <pre>, bracket-flood lines skip styling",
               WebDetail.renderBody(String(repeating: "x", count: MarkdownRender.renderCap + 1)).hasPrefix("<pre>")
                   && !WebDetail.inline(String(repeating: "[", count: MarkdownRender.inlineLineCap + 1)).contains("<")
