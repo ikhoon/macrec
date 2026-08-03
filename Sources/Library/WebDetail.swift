@@ -44,6 +44,7 @@ enum WebDetail {
       color: var(--ink); max-width: 42.5em; margin-inline: auto;
       padding: 40px clamp(20px, 7.5vw, 48px) 64px;
       -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
+      word-break: keep-all;   /* Korean wraps at 어절 boundaries, never mid-word */
     }
     h1 { font-size: 2.1em; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 0.65em; }
     h2 { font-size: 1.25em; font-weight: 650; letter-spacing: -0.01em; margin: 1.7em 0 0.6em;
