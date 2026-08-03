@@ -264,8 +264,29 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
         let monthWide = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("month-wide"), size: NSSize(width: 1440, height: 760))
         let monthSmall = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("month-small"), size: NSSize(width: 720, height: 520))
         LibraryWindow.shared.setMonthModeForTest(false)
-        if [main, daily, live, status, search, month, monthWide, monthSmall].contains(where: \.isEmpty) { missing = true }
-        files += main + daily + live + status + search + month + monthWide + monthSmall
+        // The Summary WEB surface (W1): the sync window snapshot cannot paint an out-of-process
+        // WKWebView, so the surface renders through the SAME page pipeline in the offscreen
+        // harness — async, and blank-gated like every other shot.
+        var webShot: [URL] = []
+        var webPending = true
+        let renderer = WebSpikeRenderer()
+        renderer.render(html: WebDetail.page(SnapshotFixture.md),
+                        size: NSSize(width: 840, height: 1060), appearance: name) { img in
+            defer { webPending = false }
+            guard let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  !snapshotIsBlank(rep), let png = rep.representation(using: .png, properties: [:]) else { return }
+            let sub = dir.appendingPathComponent(mode).appendingPathComponent("summary")
+            try? FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+            let u = sub.appendingPathComponent("library-web.png")
+            try? png.write(to: u)
+            webShot.append(u)
+        }
+        let webDeadline = Date().addingTimeInterval(10)
+        while webPending, Date() < webDeadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
+        }
+        if [main, daily, live, status, search, month, monthWide, monthSmall, webShot].contains(where: \.isEmpty) { missing = true }
+        files += main + daily + live + status + search + month + monthWide + monthSmall + webShot
     }
     if missing { print("library-snapshot: FAILED (a mode's shot is missing)"); exit(1) }
     for f in files { print(f.path) }
