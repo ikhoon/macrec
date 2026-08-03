@@ -173,6 +173,21 @@ func settingsSelftests(_ check: (String, Bool) -> Void) {
     for i in 0..<(LogBuffer.cap + 500) { LogBuffer.append("line \(i)") }
     check("log buffer: bounded to its cap under a flood", LogBuffer.countForTest() == LogBuffer.cap)
     LogBuffer.clear()
+    // #181: a 9 MB engine log with no clock could not tie the output-silence onset to any wake.
+    // The stamp is pinned against a fixed instant+zone — the machine's clock/zone decides nothing.
+    check("log stamp: full date-time, zone-explicit",
+          elogStamp(Date(timeIntervalSince1970: 1_785_399_601), timeZone: TimeZone(identifier: "UTC")!)
+              == "2026-07-30 08:20:01")
+    elog("stamp wiring probe")
+    let stampedLine = LogBuffer.snapshot().last ?? ""
+    check("log stamp: elog wires the stamp onto every buffered line",
+          stampedLine.hasSuffix(" stamp wiring probe") && stampedLine.prefix(4).allSatisfy(\.isNumber)
+              && stampedLine.count == "yyyy-MM-dd HH:mm:ss stamp wiring probe".count)
+    elog("multi\nline probe")
+    let multi = (LogBuffer.snapshot().last ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+    check("log stamp: continuation lines of one event are stamped too",
+          multi.count == 2 && multi.allSatisfy { $0.count > 20 && $0.prefix(4).allSatisfy(\.isNumber) })
+    LogBuffer.clear()
     check("live: overlay opacity spans a fully transparent backdrop to a fully opaque one",
           captionBackdropAlpha(0.0) == 0.0 && captionBackdropAlpha(1.0) == 1.0
           && captionBackdropAlpha(0.3) == 0.3

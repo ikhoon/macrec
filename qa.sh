@@ -423,8 +423,29 @@ s11() {
   fi
 }
 
+# ---- s12 — elog timestamps (#181): the launchd-run engine writes stamped lines ---------------------
+s12() {
+  print -r -- "s12: engine log lines carry a date-time stamp (installed binary, real launchd log)"
+  local plist="$HOME/Library/LaunchAgents/com.ikhoon.macrec.plist" bin="/Applications/macrec.app/Contents/MacOS/macrec"
+  if [[ ! -f "$plist" || ! -x "$bin" ]]; then skip "s12: engine not installed (install.sh)"; return; fi
+  local logf; logf=$(plutil -extract StandardErrorPath raw "$plist" 2>/dev/null)
+  if [[ -z "$logf" || ! -f "$logf" ]]; then skip "s12: no engine log at StandardErrorPath"; return; fi
+  if [[ "$logf" -ot "$bin" ]]; then skip "s12: engine has not logged since this build — kickstart it and re-run"; return; fi
+  # Judge the newest ENGINE line, not tail -1: children (whisper-cli, NSLog) share this fd and
+  # write their own unstamped lines — those are not elog's to stamp. Head-anchored on purpose:
+  # a child line merely CONTAINING "engine: " mid-line can't flake the check, while a build that
+  # DROPS the stamp still matches (bare "engine: " at column 0) and then FAILs the regex below.
+  local last; last=$(tail -500 "$logf" | grep -E '^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} )?engine: ' | tail -1)
+  if [[ -z "$last" ]]; then skip "s12: no engine lines in the log tail yet"; return; fi
+  if [[ "$last" =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} ' ]]; then
+    pass "s12: stamped — ${last:0:60}"
+  else
+    fail "s12: newest engine line lacks a stamp — ${last:0:80}"
+  fi
+}
+
 print -r -- "macrec QA (tier 2) — scratch: $SCRATCH"
-if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; else for s in "$@"; do "$s"; done; fi
+if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; s12; else for s in "$@"; do "$s"; done; fi
 print -r -- ""
 print -r -- "qa: $PASS passed, $FAIL failed, $SKIP skipped"
 [[ $FAIL -eq 0 ]] || exit 1
