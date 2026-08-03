@@ -53,7 +53,7 @@ enum WebDetail {
     p, ul, ol { margin-bottom: 0.7em; }
     ul, ol { padding-left: 1.4em; }
     ul, ul ul { list-style-type: disc; }
-    li::marker { color: var(--faint); }
+    li::marker { color: var(--muted); }
     li { margin: 0.22em 0; }
     li > ul, li > ol { margin: 0.22em 0 0; }
     a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent);
@@ -78,7 +78,7 @@ enum WebDetail {
           white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
     pre code { background: none; padding: 0; }
     hr { border: 0; border-top: 1px solid var(--rule); margin: 1.4em 0; }
-    table { border-collapse: collapse; margin: 0.4em 0 1em; }
+    table { border-collapse: separate; border-spacing: 0; margin: 0.4em 0 1em; }
     th { text-align: left; font-weight: 650; font-size: 0.92em;
          border-bottom: 1.5px solid var(--accent); padding: 0.35em 1.4em 0.35em 0; }
     td { border-bottom: 1px solid var(--rule); padding: 0.42em 1.4em 0.42em 0; font-size: 0.92em; }
@@ -97,7 +97,7 @@ enum WebDetail {
     }
     .say { display: grid; grid-template-columns: max-content max-content 1fr; column-gap: 0.7em;
            align-items: baseline; margin-bottom: 0.35em; }
-    .stamp { font: 0.84em ui-monospace, "SF Mono", Menlo, monospace; color: var(--faint);
+    .stamp { font: 0.84em ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
              font-variant-numeric: tabular-nums; white-space: nowrap; }
     .who { font-weight: 600; min-width: 3.2em; }
     .say .text { min-width: 0; }
