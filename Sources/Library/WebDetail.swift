@@ -160,7 +160,9 @@ enum WebDetail {
                 continue
             }
             // Transcript stamp line: "[HH:MM:SS] Speaker: text" — stamp/speaker/text columns.
-            if let r = line.range(of: #"^\[\d{2}:\d{2}:\d{2}\]"#, options: .regularExpression) {
+            // The SAME parser as MarkdownRender/the seek path judges validity: [99:99:99] is prose.
+            if transcriptLineStamp(line) != nil,
+               let r = line.range(of: #"^\[\d{2}:\d{2}:\d{2}\]"#, options: .regularExpression) {
                 closeLists()
                 let stamp = String(line[r])
                 var rest = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
@@ -238,9 +240,14 @@ enum WebDetail {
     // MARK: parsing helpers (spike-scoped; W1 ports MarkdownRender's full contract + fixtures)
 
     private static func esc(_ s: String) -> String {
+        // Quotes included: link/image destinations land inside href="…" attributes, and an
+        // unescaped quote in a crafted URL breaks out of the attribute (review P0 — CSP blocks
+        // scripts, but a style-spoofed reading surface is still a lie on screen).
         s.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
     }
 
     private static func headingLevel(_ s: String) -> Int? {
@@ -316,7 +323,7 @@ enum WebDetail {
         guard s.count <= MarkdownRender.inlineLineCap else { return esc(s) }
         var t = esc(s)
         t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
-        t = regex(t, #"\[([^\]]+)\]\(([^)\s]+)\)"#) { m in
+        t = regex(t, #"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#) { m in
             let scheme = URL(string: m[1])?.scheme
             // The spike renders only allowlisted-scheme links as anchors; everything else stays text.
             switch webNavigationDecision(scheme: scheme, fileInAllowedRoot: true) {

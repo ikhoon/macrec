@@ -65,6 +65,17 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     check("library: tray row opens the Library ON the summary AND the digest (in-app, not Finder)",
           LibraryWindow.shared.showSelectingForTest(wSum) == wSum      // transcript → its Summary
               && LibraryWindow.shared.showSelectingForTest(wDig) == wDig)   // digest → its own file (picker hidden)
+    // W1 WIRING, not just the pure decision: opening ON the summary must land the WEB surface;
+    // flipping to Transcript must swap back to the text scroll (a routed-but-never-shown webview
+    // would pass every pure check and ship a blank pane).
+    _ = LibraryWindow.shared.showSelectingForTest(wSum)
+    let webOnSummary = LibraryWindow.shared.docSurfaceIsWebForTest
+    LibraryWindow.shared.pickDocForTest(1)
+    let textOnTranscript = !LibraryWindow.shared.docSurfaceIsWebForTest
+    LibraryWindow.shared.pickDocForTest(0)
+    let webAgain = LibraryWindow.shared.docSurfaceIsWebForTest
+    check("webdetail: Summary shows the WEB surface, Transcript swaps back (wiring)",
+          webOnSummary && textOnTranscript && webAgain)
     // A target on disk but NOT indexed (orphaned summary / custom-named digest) renders IN-APP directly
     // — never a dead click, never Finder (review P1). An absent file → nil.
     let orphan = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -506,7 +517,15 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("[14:01:12] Me: a | b\n|---|---|").contains("<table>")
                   && !WebDetail.renderBody("a | b\n|---|\nx").contains("<table>")   // 2 cells vs 1 — no grid
                   && WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains("<td>d</td>")
-                  && !WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains(">e<"))   // ragged truncates
+                  && !WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains(">e<")   // ragged truncates
+                  && WebDetail.renderBody("[w](https://e/Rust_(lang))").contains("href=\"https://e/Rust_(lang)\"")
+                  && !WebDetail.renderBody("[99:99:99] Me: x").contains("class=\"stamp\""))  // shared stamp parser bounds
+        // W1 §2 pins: the CSP ships in every page, and a crafted link URL cannot break out of its
+        // href attribute (quotes escape — the P0 the security pass caught).
+        check("webdetail: CSP meta ships and hostile link URLs stay inside their attribute",
+              WebDetail.page("x").contains("default-src 'none'")
+                  && !WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("\"style=\"")
+                  && WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("&quot;"))
         check("webdetail: head metadata clusters, preamble chips, speakers get their column",
               WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("<dl class=\"meta\">")
                   && WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("class=\"note\"")

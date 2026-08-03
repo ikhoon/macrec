@@ -204,6 +204,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         } else {
             setPlainDoc("(could not read \(url.path))")
         }
+        applyDocSurface()   // a standalone render is always the text surface — never a stale summary
     }
 
     /// Re-scan sources. Called on open, on focus, and when the engine saves a transcript — the
@@ -962,6 +963,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             attrs[.paragraphStyle] = p
         }
         textView.textStorage?.setAttributedString(NSAttributedString(string: msg, attributes: attrs))
+        applyDocSurface()   // writing the plain surface always re-decides which surface shows
     }
 
     // MARK: audio playback
@@ -1769,7 +1771,15 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     var playerActiveForTest: Bool { player != nil }
     var openEnabledForTest: Bool { openBtn.isEnabled }
     var deleteEnabledForTest: Bool { deleteBtn.isEnabled }   // #37: pinned — Delete's gating differs from Open/Reveal
-    var docTextForTest: String { textView.string }
+    /// Which surface is showing — the selftest asserts the WIRING, not just the pure decision.
+    var docSurfaceIsWebForTest: Bool { !detailWeb.isHidden }
+
+    /// Reads the TEXT surface only. Returns "" while the web surface is active so a test can
+    /// never "verify" summary content by reading the hidden text view (review: hole #4).
+    var docTextForTest: String {
+        if section == .library, let sel = selected, docSurfaceIsWeb(for: sel) { return "" }
+        return textView.string
+    }
     var clockTextForTest: String { clockLabel.stringValue }
     var seekMaxForTest: Double { seekSlider.maxValue }
     // Increment-2 hooks: header actions + seek links, driven like a user but without panels/audio.

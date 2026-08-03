@@ -398,6 +398,7 @@ func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
     let size = NSSize(width: 780, height: 1080)
     var pending = 0
     var failed = false
+    var saved = 0
     func save(_ image: NSImage?, _ name: String) {
         defer { pending -= 1 }
         guard let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
@@ -407,6 +408,7 @@ func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
             return
         }
         try? png.write(to: dir.appendingPathComponent(name))
+        saved += 1
         print("webview-spike: \(name) ✓")
     }
     // The OLD side: MarkdownRender → NSTextView, per-appearance window so semantic colors resolve.
@@ -488,6 +490,6 @@ func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
     }
     if pending > 0 { print("webview-spike: TIMED OUT with \(pending) renders outstanding"); failed = true }
-    print(failed ? "webview-spike: FAILED" : "webview-spike: 4 shots → \(dir.path)")
+    print(failed ? "webview-spike: FAILED" : "webview-spike: \(saved) shots → \(dir.path)")
     exit(failed ? 1 : 0)
 }
