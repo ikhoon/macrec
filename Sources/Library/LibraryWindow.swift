@@ -98,6 +98,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     private var libSplit: NSSplitView!   // the grid|list ↔ doc split
     private var listScroll: NSScrollView!   // the day/entry outline — swapped with monthView in the left pane
     private let textView = NSTextView()
+    private let detailWeb = DetailWebView()
     private let headerLabel = NSTextField(labelWithString: "")
     private let docPicker = MonoSegmented(labels: ["Summary", "Transcript"])   // was default-styled → accent-blue
     private let openBtn = NSButton(title: "Open", target: nil, action: nil)
@@ -203,6 +204,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         } else {
             setPlainDoc("(could not read \(url.path))")
         }
+        applyDocSurface()   // a standalone render is always the text surface — never a stale summary
     }
 
     /// Re-scan sources. Called on open, on focus, and when the engine saves a transcript — the
@@ -432,6 +434,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         let rightScroll = NSScrollView()
         rightScroll.documentView = textView
         rightScroll.hasVerticalScroller = true
+        detailWeb.isHidden = true   // applyDocSurface() owns both surfaces' visibility
 
         // Audio player bar — between the header and the document.
         playBtn.target = self
@@ -481,7 +484,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         statusPane.spacing = 2
         statusPane.edgeInsets = NSEdgeInsets(top: 34, left: 16, bottom: 12, right: 16)
 
-        let right = NSStackView(views: [head, summaryBar, playerBar, rightScroll, livePane, statusPane])
+        let right = NSStackView(views: [head, summaryBar, playerBar, rightScroll, detailWeb, livePane, statusPane])
         right.orientation = .vertical
         right.spacing = 0
         right.distribution = .fill
@@ -570,7 +573,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         headBar.isHidden = !lib || selected == nil && standaloneURL == nil
         summaryBar.isHidden = headBar.isHidden
         playerBar.isHidden = !lib || selected?.audioURL == nil
-        if let scroll = textView.enclosingScrollView { scroll.isHidden = !lib }
+        applyDocSurface()
         if lib { applyHeaderActions() }
         if new == .status { rebuildStatusPane() }
         statusTimer?.invalidate(); statusTimer = nil
@@ -915,17 +918,36 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             let capped = data.prefix(2_000_000)
             let text = String(decoding: capped, as: UTF8.self)
                 + (data.count > capped.count ? "\n\n… (truncated view — Open shows the full file)" : "")
-            // Seek links only on the TRANSCRIPT view of a row that has audio: the line stamps and
-            // the stem's start minute are both wall-clock, so their difference is the play offset.
-            let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
-            let start = (e.kind == .transcript && showingTranscript && e.audioURL != nil)
-                ? libraryStartSeconds(e.time) : nil
-            textView.textStorage?.setAttributedString(
-                MarkdownRender.render(text, baseURL: url, transcriptStart: start))
+            if docSurfaceIsWeb(for: e) {
+                detailWeb.show(markdown: text)   // the Summary reading view (W1)
+            } else {
+                // Seek links only on the TRANSCRIPT view of a row that has audio: the line stamps and
+                // the stem's start minute are both wall-clock, so their difference is the play offset.
+                let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
+                let start = (e.kind == .transcript && showingTranscript && e.audioURL != nil)
+                    ? libraryStartSeconds(e.time) : nil
+                textView.textStorage?.setAttributedString(
+                    MarkdownRender.render(text, baseURL: url, transcriptStart: start))
+            }
         } else {
             setPlainDoc("(could not read \(url.path))")
         }
+        applyDocSurface()
         textView.scrollToBeginningOfDocument(nil)
+    }
+
+    /// The web surface shows exactly the Summary reading view (pure decision, selftested).
+    private func docSurfaceIsWeb(for e: LibraryEntry) -> Bool {
+        libraryDocIsWebSurface(pickerHidden: docPicker.isHidden, segment: docPicker.selectedSegment,
+                               showingSummaryFile: e.summaryURL != nil)
+    }
+
+    /// ONE visibility decision for the two document surfaces — every path that swaps sections or
+    /// documents funnels here, so the surfaces can never both show (or both hide) by drift.
+    private func applyDocSurface() {
+        let web = section == .library && selected.map { docSurfaceIsWeb(for: $0) } == true
+        detailWeb.isHidden = !web
+        textView.enclosingScrollView?.isHidden = section != .library || web
     }
 
     /// Plain messages go through the SAME attributed channel as rendered documents — assigning
@@ -941,6 +963,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             attrs[.paragraphStyle] = p
         }
         textView.textStorage?.setAttributedString(NSAttributedString(string: msg, attributes: attrs))
+        applyDocSurface()   // writing the plain surface always re-decides which surface shows
     }
 
     // MARK: audio playback
@@ -1748,7 +1771,15 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     var playerActiveForTest: Bool { player != nil }
     var openEnabledForTest: Bool { openBtn.isEnabled }
     var deleteEnabledForTest: Bool { deleteBtn.isEnabled }   // #37: pinned — Delete's gating differs from Open/Reveal
-    var docTextForTest: String { textView.string }
+    /// Which surface is showing — the selftest asserts the WIRING, not just the pure decision.
+    var docSurfaceIsWebForTest: Bool { !detailWeb.isHidden }
+
+    /// Reads the TEXT surface only. Returns "" while the web surface is active so a test can
+    /// never "verify" summary content by reading the hidden text view (review: hole #4).
+    var docTextForTest: String {
+        if section == .library, let sel = selected, docSurfaceIsWeb(for: sel) { return "" }
+        return textView.string
+    }
     var clockTextForTest: String { clockLabel.stringValue }
     var seekMaxForTest: Double { seekSlider.maxValue }
     // Increment-2 hooks: header actions + seek links, driven like a user but without panels/audio.

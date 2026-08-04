@@ -404,6 +404,17 @@ func settingsSelftests(_ check: (String, Bool) -> Void) {
           // would rebuild the tap on every periodic check.
           && !tapOutputIsStale(current: "AnyDevice", live: nil)
           && !tapOutputIsStale(current: nil, live: nil))
+    // W0 webview spike (DESIGN-webview-ui.md §2): the navigation verdict is pure — local files
+    // allow, web/mail hand off to the system, everything else (incl. file outside roots) denies.
+    check("webview: navigation decisions — local allow, external handoff, unknown deny",
+          webNavigationDecision(scheme: "file", fileInAllowedRoot: true) == .allowLocal
+          && webNavigationDecision(scheme: "file", fileInAllowedRoot: false) == .deny
+          && webNavigationDecision(scheme: "https", fileInAllowedRoot: false) == .openExternally
+          && webNavigationDecision(scheme: "HTTP", fileInAllowedRoot: false) == .openExternally
+          && webNavigationDecision(scheme: "mailto", fileInAllowedRoot: false) == .openExternally
+          && webNavigationDecision(scheme: "obsidian", fileInAllowedRoot: false) == .openExternally
+          && webNavigationDecision(scheme: "javascript", fileInAllowedRoot: true) == .deny
+          && webNavigationDecision(scheme: nil, fileInAllowedRoot: true) == .deny)
     check("audio: shouldRebuildTap fires on EITHER an exclusion OR an output drift (not just exclusions)",
           shouldRebuildTap(currentExclusions: [111], liveExclusions: [111],
                            currentOutputUID: "BlackHole2ch", liveOutputUID: "BuiltInSpeaker")   // output only

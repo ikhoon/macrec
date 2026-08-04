@@ -65,6 +65,17 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     check("library: tray row opens the Library ON the summary AND the digest (in-app, not Finder)",
           LibraryWindow.shared.showSelectingForTest(wSum) == wSum      // transcript → its Summary
               && LibraryWindow.shared.showSelectingForTest(wDig) == wDig)   // digest → its own file (picker hidden)
+    // W1 WIRING, not just the pure decision: opening ON the summary must land the WEB surface;
+    // flipping to Transcript must swap back to the text scroll (a routed-but-never-shown webview
+    // would pass every pure check and ship a blank pane).
+    _ = LibraryWindow.shared.showSelectingForTest(wSum)
+    let webOnSummary = LibraryWindow.shared.docSurfaceIsWebForTest
+    LibraryWindow.shared.pickDocForTest(1)
+    let textOnTranscript = !LibraryWindow.shared.docSurfaceIsWebForTest
+    LibraryWindow.shared.pickDocForTest(0)
+    let webAgain = LibraryWindow.shared.docSurfaceIsWebForTest
+    check("webdetail: Summary shows the WEB surface, Transcript swaps back (wiring)",
+          webOnSummary && textOnTranscript && webAgain)
     // A target on disk but NOT indexed (orphaned summary / custom-named digest) renders IN-APP directly
     // — never a dead click, never Finder (review P1). An absent file → nil.
     let orphan = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -491,6 +502,47 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         check("markdown: fences show verbatim mono content without the fence markers",
               fenced.string.contains("raw -::~ art") && !fenced.string.contains("```")
                   && (fontAt(fenced, "raw -::~ art")?.fontDescriptor.symbolicTraits.contains(.monoSpace) ?? false))
+        // W1 (DESIGN-webview-ui.md §4): the HTML renderer honors the SAME earned contract, asserted
+        // on its HTML output — structure, gates, escapes — with the incident shapes.
+        let wh = WebDetail.renderBody(md)
+        check("webdetail: headings/lists/bold/code render, markers consumed, hostile HTML stays inert",
+              wh.contains("<h1>Title</h1>") && wh.contains("<h2>Section</h2>")
+                  && wh.contains("<strong>bold</strong>") && wh.contains("<code>code</code>")
+                  && wh.contains("<ol>") && !wh.contains("**")
+                  && !WebDetail.renderBody("<img src=http://evil/x onerror=hack>").contains("<img")
+                  && WebDetail.renderBody("<img src=http://evil/x onerror=hack>").contains("&lt;img"))
+        check("webdetail: CRLF normalizes, seek stamp beats the table branch, cell-count gates tables",
+              WebDetail.renderBody("# A\r\n> q\r\n").contains("<h1>A</h1>")
+                  && WebDetail.renderBody("[14:01:12] Me: a | b\n|---|---|").contains("class=\"stamp\"")
+                  && !WebDetail.renderBody("[14:01:12] Me: a | b\n|---|---|").contains("<table>")
+                  && !WebDetail.renderBody("a | b\n|---|\nx").contains("<table>")   // 2 cells vs 1 — no grid
+                  && WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains("<td>d</td>")
+                  && !WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains(">e<")   // ragged truncates
+                  && WebDetail.renderBody("[w](https://e/Rust_(lang))").contains("href=\"https://e/Rust_(lang)\"")
+                  && !WebDetail.renderBody("[99:99:99] Me: x").contains("class=\"stamp\""))  // shared stamp parser bounds
+        // W1 §2 pins: the CSP ships in every page, and a crafted link URL cannot break out of its
+        // href attribute (quotes escape — the P0 the security pass caught).
+        check("webdetail: CSP meta ships and hostile link URLs stay inside their attribute",
+              WebDetail.page("x").contains("default-src 'none'")
+                  && !WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("\"style=\"")
+                  && WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("&quot;"))
+        check("webdetail: head metadata clusters, preamble chips, speakers get their column",
+              WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("<dl class=\"meta\">")
+                  && WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("class=\"note\"")
+                  && WebDetail.renderBody("## S\n> quoted").contains("<blockquote>")   // real quotes stay quotes
+                  && !WebDetail.renderBody("## S\n> quoted").contains("note")
+                  && WebDetail.renderBody("[14:01:12] Me: hello").contains("<span class=\"who\">Me</span>")
+                  && !WebDetail.renderBody("- just a sentence\n- another plain one").contains("<dl"))
+        check("webdetail: the Summary reading view — and only it — takes the web surface",
+              libraryDocIsWebSurface(pickerHidden: false, segment: 0, showingSummaryFile: true)
+                  && !libraryDocIsWebSurface(pickerHidden: false, segment: 1, showingSummaryFile: true)   // transcript
+                  && !libraryDocIsWebSurface(pickerHidden: true, segment: 0, showingSummaryFile: true)    // no picker (audio/standalone)
+                  && !libraryDocIsWebSurface(pickerHidden: false, segment: 0, showingSummaryFile: false)) // summary absent
+        check("webdetail: caps hold — megabyte docs go plain <pre>, bracket-flood lines skip styling",
+              WebDetail.renderBody(String(repeating: "x", count: MarkdownRender.renderCap + 1)).hasPrefix("<pre>")
+                  && !WebDetail.inline(String(repeating: "[", count: MarkdownRender.inlineLineCap + 1)).contains("<")
+                  && WebDetail.inline("see https://ok.example/p. next").contains("href=\"https://ok.example/p\"")
+                  && WebDetail.inline("see https://ok.example/p. next").contains("</a>. next"))
         // Review-round regressions, pinned: CRLF files (EventKit notes / Windows-authored docs),
         // language-tagged fences, one level of parens in link URLs, the scheme allowlist, and the
         // bracket flood that made the inline regex quadratic (33 s at 40k chars before the cap).

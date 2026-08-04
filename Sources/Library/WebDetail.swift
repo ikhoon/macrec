@@ -1,0 +1,446 @@
+import AppKit
+import WebKit
+
+// MARK: - W0 spike: the detail document as local HTML (DESIGN-webview-ui.md)
+
+// Proves the two gating unknowns before W1 commits: (1) an offscreen WKWebView can be snapshotted
+// (snapshotIsBlank refuses a blank), (2) the navigation policy is a pure, selftestable decision.
+// The markdown subset here covers the snapshot fixture; the full MarkdownRender contract ports in W1.
+
+/// Where a navigation may go. Pure — the WKNavigationDelegate just executes this verdict (#181-style
+/// selftested decision; the webview must NEVER touch the network, see DESIGN-webview-ui.md §2).
+enum WebNavDecision: Equatable {
+    case allowLocal      // file: inside the bundle or the user's data folders
+    case openExternally  // hand to NSWorkspace (default browser / mail / obsidian)
+    case deny
+}
+
+func webNavigationDecision(scheme: String?, fileInAllowedRoot: Bool) -> WebNavDecision {
+    switch scheme?.lowercased() {
+    case "file": return fileInAllowedRoot ? .allowLocal : .deny
+    case "about": return .allowLocal            // loadHTMLString's initial about:blank
+    case "http", "https", "mailto", "obsidian": return .openExternally
+    default: return .deny
+    }
+}
+
+enum WebDetail {
+    /// Design tokens + document styles, inlined for the spike (W1 moves these to bundled files).
+    /// Warm paper + ink, amber accent, ~68ch measure, system stack — both appearances.
+    static let css = """
+    :root {
+      color-scheme: light dark;
+      --paper: #F7F3EA; --ink: #201C16; --muted: #6E675C; --faint: #96897A;
+      --accent: #85601F; --rule: rgba(60, 50, 30, 0.24); --card: rgba(60, 50, 30, 0.10);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --paper: #201E1B; --ink: #E9E4DB; --muted: #A79E90; --faint: #7D7568;
+              --accent: #D2A055; --rule: rgba(233, 228, 219, 0.20); --card: rgba(233, 228, 219, 0.09); }
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { background: var(--paper); }
+    body {
+      font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+      color: var(--ink); max-width: 42.5em; margin-inline: auto;
+      padding: 40px clamp(20px, 7.5vw, 48px) 64px;
+      -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
+      word-break: keep-all;   /* Korean wraps at 어절 boundaries, never mid-word */
+    }
+    h1 { font-size: 2.1em; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 0.65em; }
+    h2 { font-size: 1.25em; font-weight: 650; letter-spacing: -0.01em; margin: 1.7em 0 0.6em;
+         display: inline-block; border-bottom: 2px solid var(--accent); padding-bottom: 0.15em; }
+    h3 { font-size: 1.05em; font-weight: 600; margin: 1.4em 0 0.4em; }
+    p, ul, ol { margin-bottom: 0.7em; }
+    ul, ol { padding-left: 1.4em; }
+    ul, ul ul { list-style-type: disc; }
+    li::marker { color: var(--muted); }
+    li { margin: 0.22em 0; }
+    li > ul, li > ol { margin: 0.22em 0 0; }
+    a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent);
+        text-underline-offset: 2.5px; text-decoration-thickness: 1px; }
+    blockquote { color: var(--muted); border-left: 2.5px solid var(--rule);
+                 padding-left: 0.9em; margin-bottom: 0.9em; }
+    blockquote.note { display: block; border-left: none; font-size: 0.92em;
+                      background: var(--card); border-radius: 8px;
+                      padding: 0.6em 0.85em 0.6em calc(0.85em + 1.15em); text-indent: -1.15em;
+                      margin-bottom: 1.1em; }
+    blockquote.note::before { content: "✦ "; color: var(--accent); }
+    dl.meta { display: flex; flex-wrap: wrap; column-gap: 1.4em; row-gap: 0.55em; margin: 0 0 1.5em; }
+    dl.meta > div { flex: 1 1 12em; min-width: 0; }
+    dl.meta + h2 { margin-top: 1.1em; }
+    dl.meta dt { color: var(--muted); font-size: 0.74em; font-weight: 650;
+                 text-transform: uppercase; letter-spacing: 0.06em; padding-top: 0.28em; }
+    dl.meta dd { margin: 0; }
+    code { font: 0.9em ui-monospace, "SF Mono", Menlo, monospace;
+           background: var(--card); border-radius: 4px; padding: 0.12em 0.36em;
+           -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+    pre { background: var(--card); border-radius: 8px; padding: 0.8em 1em; margin: 0.9em 0;
+          white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
+    pre code { background: none; padding: 0; }
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.4em 0; }
+    table { border-collapse: separate; border-spacing: 0; margin: 0.4em 0 1em; }
+    th { text-align: left; font-weight: 650; font-size: 0.92em;
+         border-bottom: 1.5px solid var(--accent); padding: 0.35em 1.4em 0.35em 0; }
+    td { border-bottom: 1px solid var(--rule); padding: 0.42em 1.4em 0.42em 0; font-size: 0.92em; }
+    ul.tasks { list-style: none; padding-left: 0.2em; }
+    ul.tasks li { padding-left: 1.55em; position: relative; }
+    ul.tasks li::before {
+      content: ""; position: absolute; left: 0; top: 0.28em; width: 1em; height: 1em;
+      border: 1.5px solid var(--faint); border-radius: 4px;
+    }
+    ul.tasks li.done { color: var(--muted); text-decoration: line-through;
+                       text-decoration-color: var(--faint); text-decoration-thickness: 1px; }
+    ul.tasks li.done::before {
+      background: var(--accent); border-color: var(--accent);
+      content: "✓"; color: var(--paper); font-size: 0.72em; line-height: 1.5;
+      text-align: center;
+    }
+    .say { display: grid; grid-template-columns: max-content max-content 1fr; column-gap: 0.7em;
+           align-items: baseline; margin-bottom: 0.35em; }
+    .stamp { font: 0.84em ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
+             font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .who { font-weight: 600; min-width: 3.2em; }
+    .say .text { min-width: 0; }
+    em { font-style: normal; text-decoration: underline dotted var(--accent);
+         text-underline-offset: 3px; }  /* CJK has no italic face — a shear reads as a font bug */
+    """
+
+    /// The spike's markdown → HTML body. Escapes source HTML first (pasted content can never
+    /// inject markup or reference a remote resource — the §2 contract), then renders the subset
+    /// the snapshot fixture exercises.
+    static func renderBody(_ md: String) -> String {
+        // Same cap as MarkdownRender: a megabyte file renders as escaped plain text, never styled.
+        guard md.count <= MarkdownRender.renderCap else { return "<pre>" + esc(md) + "</pre>" }
+        var out: [String] = []
+        var listStack: [String] = []   // open list tags: "ul" | "ol" | "tasks"
+        var inFence = false
+        var sawSection = false         // head-of-document treatments end at the first ## section
+        var fenceBuf: [String] = []
+        let lines = md.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var i = 0
+
+        func closeLists(to depth: Int = 0) {
+            while listStack.count > depth {
+                let t = listStack.removeLast()
+                out.append(t == "ol" ? "</ol>" : "</ul>")
+            }
+        }
+        func openList(_ tag: String, cls: String? = nil) {
+            out.append(tag == "ol" ? "<ol>" : (cls.map { "<ul class=\"\($0)\">" } ?? "<ul>"))
+            listStack.append(cls ?? tag)
+        }
+
+        while i < lines.count {
+            let raw = lines[i]
+            i += 1
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") {
+                if inFence {
+                    out.append("<pre><code>" + fenceBuf.joined(separator: "\n") + "</code></pre>")
+                    fenceBuf = []
+                }
+                inFence.toggle()
+                continue
+            }
+            if inFence { fenceBuf.append(esc(raw)); continue }
+            if line.isEmpty { closeLists(); continue }
+            if line.count >= 3, Set(line) == ["-"] || Set(line) == ["*"] { closeLists(); out.append("<hr>"); continue }
+            if let h = headingLevel(line) {
+                closeLists()
+                if h >= 2 { sawSection = true }
+                out.append("<h\(h)>" + inline(String(line.dropFirst(h + 1))) + "</h\(h)>")
+                continue
+            }
+            if line.hasPrefix("> ") || line == ">" {
+                closeLists()
+                // Before the first section, a quote is the summarizer's own preamble — a callout
+                // chip, not "someone being quoted" (design round 1: semantic false cognate).
+                let cls = sawSection ? "" : " class=\"note\""
+                out.append("<blockquote\(cls)>" + inline(String(line.dropFirst(line == ">" ? 1 : 2))) + "</blockquote>")
+                continue
+            }
+            // Transcript stamp line: "[HH:MM:SS] Speaker: text" — stamp/speaker/text columns.
+            // The SAME parser as MarkdownRender/the seek path judges validity: [99:99:99] is prose.
+            if transcriptLineStamp(line) != nil,
+               let r = line.range(of: #"^\[\d{2}:\d{2}:\d{2}\]"#, options: .regularExpression) {
+                closeLists()
+                let stamp = String(line[r])
+                var rest = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                var who = ""
+                if let w = rest.range(of: #"^\S{1,12}:"#, options: .regularExpression) {
+                    who = String(rest[w].dropLast())
+                    rest = String(rest[w.upperBound...]).trimmingCharacters(in: .whitespaces)
+                }
+                out.append("<div class=\"say\"><span class=\"stamp\">" + esc(stamp) + "</span>"
+                    + "<span class=\"who\">" + inline(who) + "</span>"
+                    + "<span class=\"text\">" + inline(rest) + "</span></div>")
+                continue
+            }
+            // Pipe table: a |-row becomes one only when the NEXT line is a separator with a MATCHING
+            // cell count (MarkdownRender's gate — prose with a stray "|" never turns into a grid).
+            // Ragged body rows pad/truncate to the header's width.
+            if line.contains("|"), i < lines.count,
+               isTableSeparator(lines[i].trimmingCharacters(in: .whitespaces)),
+               cells(lines[i].trimmingCharacters(in: .whitespaces)).count == cells(line).count {
+                closeLists()
+                let width = cells(line).count
+                var html = "<table><tr>" + cells(line).map { "<th>\(inline($0))</th>" }.joined() + "</tr>"
+                i += 1   // skip separator
+                while i < lines.count {
+                    let t = lines[i].trimmingCharacters(in: .whitespaces)
+                    guard t.contains("|"), !t.isEmpty else { break }
+                    var row = cells(t)
+                    row = row.count < width ? row + Array(repeating: "", count: width - row.count)
+                        : Array(row.prefix(width))
+                    html += "<tr>" + row.map { "<td>\(inline($0))</td>" }.joined() + "</tr>"
+                    i += 1
+                }
+                out.append(html + "</table>")
+                continue
+            }
+            if let item = listItem(raw) {
+                // The summarizer's head block — consecutive "Label: value" bullets before any
+                // section — is metadata, not content: render a key-value cluster (design round 1).
+                if !sawSection, listStack.isEmpty, !item.ordered, item.level == 0,
+                   taskBox(item.text) == nil, let pairs = metaRun(startingAt: i - 1, lines: lines) {
+                    out.append("<dl class=\"meta\">" + pairs.map {
+                        "<div><dt>\(inline($0.0))</dt><dd>\(metaValue($0.1))</dd></div>"
+                    }.joined() + "</dl>")
+                    i = i - 1 + pairs.count
+                    continue
+                }
+                if let box = taskBox(item.text) {
+                    if listStack.last != "tasks" { closeLists(); openList("ul", cls: "tasks") }
+                    out.append("<li class=\"\(box.checked ? "done" : "open")\">" + inline(box.text) + "</li>")
+                    continue
+                }
+                let want = item.level + 1
+                let desired = item.ordered ? "ol" : "ul"
+                if listStack.count > want { closeLists(to: want) }
+                // A type change at the same depth (bullets → numbered) closes and reopens the level —
+                // without this, "1. numbered" lands as a <li> inside the previous <ul>.
+                if listStack.count == want, listStack.last != desired { closeLists(to: want - 1) }
+                while listStack.count < want { openList(desired) }
+                out.append("<li>" + inline(item.text) + "</li>")
+                continue
+            }
+            closeLists()
+            out.append("<p>" + inline(line) + "</p>")
+        }
+        closeLists()
+        return out.joined(separator: "\n")
+    }
+
+    static func page(_ md: String) -> String {
+        // CSP: no network, ever (§2). Inline style is the spike's own; everything else is denied.
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
+            + "<style>\(css)</style>\n" + renderBody(md)
+    }
+
+    // MARK: parsing helpers (spike-scoped; W1 ports MarkdownRender's full contract + fixtures)
+
+    private static func esc(_ s: String) -> String {
+        // Quotes included: link/image destinations land inside href="…" attributes, and an
+        // unescaped quote in a crafted URL breaks out of the attribute (review P0 — CSP blocks
+        // scripts, but a style-spoofed reading surface is still a lie on screen).
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
+    }
+
+    private static func headingLevel(_ s: String) -> Int? {
+        let h = s.prefix(while: { $0 == "#" }).count
+        return (h >= 1 && h <= 6 && s.dropFirst(h).first == " ") ? h : nil
+    }
+
+    private static func isTableSeparator(_ s: String) -> Bool {
+        let cs = cells(s)
+        return !cs.isEmpty && cs.allSatisfy { $0.contains("-") && $0.allSatisfy { "-:".contains($0) } }
+    }
+
+    private static func cells(_ s: String) -> [String] {
+        var t = s
+        if t.hasPrefix("|") { t.removeFirst() }
+        if t.hasSuffix("|") { t.removeLast() }
+        return t.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    private static func listItem(_ raw: String) -> (level: Int, ordered: Bool, text: String)? {
+        let spaces = raw.prefix(while: { $0 == " " }).count
+        let rest = String(raw.dropFirst(spaces))
+        if rest.count >= 2, "-*+".contains(rest.first!), rest.dropFirst().first == " " {
+            return (spaces / 2, false, String(rest.dropFirst(2)))
+        }
+        let digits = rest.prefix(while: \.isNumber)
+        if !digits.isEmpty, digits.count <= 3 {
+            let after = rest.dropFirst(digits.count)
+            if after.first == "." || after.first == ")", after.dropFirst().first == " " {
+                return (spaces / 2, true, String(after.dropFirst(2)))
+            }
+        }
+        return nil
+    }
+
+    /// Meta values are art-directed like their labels: a bare URL keeps its link but shows
+    /// "example.com/page", not the scheme (design round 2 — the last untouched string).
+    static func metaValue(_ s: String) -> String {
+        let html = inline(s)
+        guard let rx = try? NSRegularExpression(pattern: "(<a href=\"[^\"]+\">)https?://") else { return html }
+        let ns = html as NSString
+        return rx.stringByReplacingMatches(in: html, range: NSRange(location: 0, length: ns.length),
+                                           withTemplate: "$1")
+    }
+
+    /// The document-head metadata run: EVERY consecutive plain bullet must split as a short
+    /// "Label: value" or the whole run stays a real list. Two pairs minimum — one lone pair is
+    /// more likely a sentence with a colon. Pure.
+    static func metaRun(startingAt idx: Int, lines: [String]) -> [(String, String)]? {
+        var pairs: [(String, String)] = []
+        var j = idx
+        while j < lines.count, let it = listItem(lines[j]), it.level == 0, !it.ordered,
+              taskBox(it.text) == nil {
+            guard let c = it.text.range(of: ": "),
+                  it.text.distance(from: it.text.startIndex, to: c.lowerBound) <= 14
+            else { return nil }
+            pairs.append((String(it.text[..<c.lowerBound]), String(it.text[c.upperBound...])))
+            j += 1
+        }
+        return pairs.count >= 2 ? pairs : nil
+    }
+
+    private static func taskBox(_ s: String) -> (checked: Bool, text: String)? {
+        if s.hasPrefix("[ ] ") { return (false, String(s.dropFirst(4))) }
+        if s.hasPrefix("[x] ") || s.hasPrefix("[X] ") { return (true, String(s.dropFirst(4))) }
+        return nil
+    }
+
+    /// Inline styling on an ESCAPED line: code span, [text](url), **bold**, *italic*, bare URL.
+    static func inline(_ s: String) -> String {
+        // MarkdownRender's guard, same constant: pathological bracket floods backtrack
+        // quadratically, and no real document has a 4k-char LINE that needs styling.
+        guard s.count <= MarkdownRender.inlineLineCap else { return esc(s) }
+        var t = esc(s)
+        t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
+        t = regex(t, #"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#) { m in
+            let scheme = URL(string: m[1])?.scheme
+            // The spike renders only allowlisted-scheme links as anchors; everything else stays text.
+            switch webNavigationDecision(scheme: scheme, fileInAllowedRoot: true) {
+            case .deny: return m[0]
+            default: return "<a href=\"\(m[1])\">\(m[0])</a>"
+            }
+        }
+        t = regex(t, #"\*\*([^*]+)\*\*"#) { "<strong>\($0[0])</strong>" }
+        t = regex(t, #"(?<![\w*])\*([^*]+)\*(?![\w*])"#) { "<em>\($0[0])</em>" }
+        t = regex(t, #"(?<!["=\w])(https?://[A-Za-z0-9\-._~:/?#@!$&'+,;=%]+)"#) { m in
+            // Sentence punctuation glued to a bare URL stays prose (Korean particles never ride along).
+            var url = m[0]
+            var trailing = ""
+            while let last = url.last, ".,;:!?".contains(last) {
+                trailing = String(last) + trailing
+                url.removeLast()
+            }
+            return "<a href=\"\(url)\">\(url)</a>" + trailing
+        }
+        return t
+    }
+
+    private static func regex(_ s: String, _ pattern: String, _ replace: ([String]) -> String) -> String {
+        guard let rx = try? NSRegularExpression(pattern: pattern) else { return s }
+        let ns = s as NSString
+        var out = ""
+        var pos = 0
+        for m in rx.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: pos, length: m.range.location - pos))
+            var groups: [String] = []
+            for g in 1..<m.numberOfRanges where m.range(at: g).location != NSNotFound {
+                groups.append(ns.substring(with: m.range(at: g)))
+            }
+            out += replace(groups)
+            pos = m.range.location + m.range.length
+        }
+        out += ns.substring(from: pos)
+        return out
+    }
+}
+
+// MARK: - offscreen WKWebView snapshot harness (the W0 risk under test)
+
+final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
+    private var window: NSWindow!
+    private var web: WKWebView!
+    private var completion: ((NSImage?) -> Void)?
+
+    /// Renders `html` at `size` in an offscreen borderless window and snapshots it.
+    /// Async — pump the run loop until the callback fires.
+    func render(html: String, size: NSSize, appearance: NSAppearance.Name, done: @escaping (NSImage?) -> Void) {
+        completion = done
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        // Far offscreen (borderless windows are not constrained onto a screen), never activated.
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        let conf = WKWebViewConfiguration()
+        web = WKWebView(frame: NSRect(origin: .zero, size: size), configuration: conf)
+        web.navigationDelegate = self
+        window.contentView = web
+        window.orderFrontRegardless()
+        web.loadHTMLString(html, baseURL: nil)
+    }
+
+    func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
+        // One extra beat lets layout/paint settle before the snapshot.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            let cfg = WKSnapshotConfiguration()
+            webView.takeSnapshot(with: cfg) { image, _ in
+                self?.window.orderOut(nil)
+                self?.completion?(image)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        switch webNavigationDecision(scheme: action.request.url?.scheme, fileInAllowedRoot: true) {
+        case .allowLocal: decisionHandler(.allow)
+        case .openExternally, .deny: decisionHandler(.cancel)
+        }
+    }
+}
+
+/// Which surface shows the current document — ONE decision for visibility and routing (the
+/// enablement-and-action rule): the web surface renders exactly the SUMMARY reading view.
+/// Transcript (seek links) and plain/audio messages stay on the NSTextView until W2.
+func libraryDocIsWebSurface(pickerHidden: Bool, segment: Int, showingSummaryFile: Bool) -> Bool {
+    !pickerHidden && segment == 0 && showingSummaryFile
+}
+
+/// The Library detail's web surface (W1: Summary only).
+final class DetailWebView: WKWebView, WKNavigationDelegate {
+    init() {
+        super.init(frame: .zero, configuration: WKWebViewConfiguration())
+        navigationDelegate = self
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.defaultLow, for: .vertical)
+    }
+
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("nib-less") }
+
+    func show(markdown: String) { loadHTMLString(WebDetail.page(markdown), baseURL: nil) }
+
+    func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // W1 loads documents via loadHTMLString (no file base): local files are not reachable yet,
+        // so fileInAllowedRoot is false until W2 wires baseURL + the data-folder allowlist.
+        switch webNavigationDecision(scheme: action.request.url?.scheme, fileInAllowedRoot: false) {
+        case .allowLocal:
+            decisionHandler(.allow)
+        case .openExternally:
+            if let u = action.request.url { NSWorkspace.shared.open(u) }
+            decisionHandler(.cancel)
+        case .deny:
+            decisionHandler(.cancel)
+        }
+    }
+}
