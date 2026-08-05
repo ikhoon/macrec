@@ -407,13 +407,13 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         headBar = head
         head.orientation = .horizontal
         head.spacing = 8
-        head.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 6, right: 10)
+        head.edgeInsets = NSEdgeInsets(top: 8, left: 36, bottom: 6, right: 10)
         headerLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         summaryBar = NSStackView(views: [copyBtn, rerunBtn, exportBtn, rerunSpinner, rerunStatus, NSView()])
         summaryBar.orientation = .horizontal
         summaryBar.spacing = 8
-        summaryBar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 6, right: 10)
+        summaryBar.edgeInsets = NSEdgeInsets(top: 0, left: 36, bottom: 6, right: 10)
 
         textView.isEditable = false
         // Mono links: NSTextView paints .link runs with its own attributes (default accent blue),
@@ -457,7 +457,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         playerBar = NSStackView(views: [playBtn, seekSlider, clockLabel])
         playerBar.orientation = .horizontal
         playerBar.spacing = 8
-        playerBar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 6, right: 10)
+        playerBar.edgeInsets = NSEdgeInsets(top: 0, left: 36, bottom: 6, right: 10)
+        // Appearance-independent height: the row's intrinsic metrics differ light vs dark
+        // (measured ~2x), which drifted the doc pane's top edge and clipped its last line.
+        playerBar.heightAnchor.constraint(equalToConstant: 34).isActive = true
         seekSlider.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         // Live pane: a read-only mirror of the overlay's stream, same typography, plus the hint.
@@ -489,7 +492,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         statusPane.spacing = 2
         statusPane.edgeInsets = NSEdgeInsets(top: 34, left: 16, bottom: 12, right: 16)
 
-        let right = NSStackView(views: [head, summaryBar, playerBar, rightScroll, detailWeb, livePane, statusPane])
+        // The chrome→document seam is a DRAWN boundary (system separator, adapts to dark and
+        // Increase Contrast) — measured, the color abut alone was 1.0008:1 in dark: invisible.
+        let paneSeparator = NSBox()
+        paneSeparator.boxType = .separator
+        let right = NSStackView(views: [head, summaryBar, playerBar, paneSeparator, rightScroll, detailWeb, livePane, statusPane])
         right.orientation = .vertical
         right.spacing = 0
         right.distribution = .fill
@@ -1661,7 +1668,20 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     // Selection-driven state, readable by selftests: drive rows like a user, assert the derivation
     // (player bar visibility, lazy load, resets) without audible playback.
-    func selectForTest(_ e: LibraryEntry?) { showEntry(e) }
+    /// Selects the OUTLINE row too — the snapshot must show the quiet-gray selection next to the
+    /// pane, or every review PNG is blind to the selection treatment (in-window critique).
+    func selectForTest(_ e: LibraryEntry?) {
+        showEntry(e)
+        if let e, let row = rowForEntry(e) {
+            outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+    }
+
+    private func rowForEntry(_ e: LibraryEntry) -> Int? {
+        let n = outline.numberOfRows
+        for r in 0..<n where (outline.item(atRow: r) as? LibraryEntry)?.url == e.url { return r }
+        return nil
+    }
     func refreshForTest() { refresh() }   // exercises the real refresh path (empty-pane hint repaint)
     /// Type into the REAL search field and fire its wired target-action (filterChanged) — so the test
     /// breaks if the field's action wiring breaks, not just if applyFilter changes.

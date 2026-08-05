@@ -36,7 +36,7 @@ enum WebDetail {
       --accent: #85601F; --rule: rgba(60, 50, 30, 0.24); --card: rgba(60, 50, 30, 0.10);
     }
     @media (prefers-color-scheme: dark) {
-      :root { --paper: #201E1B; --ink: #E9E4DB; --muted: #A79E90; --faint: #7D7568;
+      :root { --paper: #24221D; --ink: #E9E4DB; --muted: #A79E90; --faint: #7D7568;
               --accent: #D2A055; --rule: rgba(233, 228, 219, 0.20); --card: rgba(233, 228, 219, 0.09); }
     }
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -44,7 +44,7 @@ enum WebDetail {
     body {
       font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
       color: var(--ink); max-width: 42.5em; margin-inline: auto;
-      padding: 40px clamp(20px, 7.5vw, 48px) 64px;
+      padding: 40px 36px 64px;
       -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
       word-break: keep-all;   /* Korean wraps at 어절 boundaries, never mid-word */
     }
