@@ -12,6 +12,7 @@ import WebKit
 enum WebNavDecision: Equatable {
     case allowLocal      // file: inside the bundle or the user's data folders
     case openExternally  // hand to NSWorkspace (default browser / mail / obsidian)
+    case appEvent        // macrec-seek:/macrec-check:// — routed back into the app
     case deny
 }
 
@@ -20,6 +21,7 @@ func webNavigationDecision(scheme: String?, fileInAllowedRoot: Bool) -> WebNavDe
     case "file": return fileInAllowedRoot ? .allowLocal : .deny
     case "about": return .allowLocal            // loadHTMLString's initial about:blank
     case "http", "https", "mailto", "obsidian": return .openExternally
+    case "macrec-seek", "macrec-check": return .appEvent   // the renderer minted it; the app consumes it
     default: return .deny
     }
 }
@@ -84,21 +86,24 @@ enum WebDetail {
     td { border-bottom: 1px solid var(--rule); padding: 0.42em 1.4em 0.42em 0; font-size: 0.92em; }
     ul.tasks { list-style: none; padding-left: 0.2em; }
     ul.tasks li { padding-left: 1.55em; position: relative; }
-    ul.tasks li::before {
-      content: ""; position: absolute; left: 0; top: 0.28em; width: 1em; height: 1em;
-      border: 1.5px solid var(--faint); border-radius: 4px;
+    ul.tasks a.box {
+      position: absolute; left: 0; top: 0.28em; width: 1em; height: 1em;
+      border: 1.5px solid var(--faint); border-radius: 4px; text-decoration: none;
     }
     ul.tasks li.done { color: var(--muted); text-decoration: line-through;
                        text-decoration-color: var(--faint); text-decoration-thickness: 1px; }
-    ul.tasks li.done::before {
+    ul.tasks li.done a.box {
       background: var(--accent); border-color: var(--accent);
+    }
+    ul.tasks li.done a.box::after {
       content: "✓"; color: var(--paper); font-size: 0.72em; line-height: 1.5;
-      text-align: center;
+      display: block; text-align: center;
     }
     .say { display: grid; grid-template-columns: max-content max-content 1fr; column-gap: 0.7em;
            align-items: baseline; margin-bottom: 0.35em; }
     .stamp { font: 0.84em ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
              font-variant-numeric: tabular-nums; white-space: nowrap; }
+    a.stamp { text-decoration: none; cursor: pointer; }
     .who { font-weight: 600; min-width: 3.2em; }
     .say .text { min-width: 0; }
     em { font-style: normal; text-decoration: underline dotted var(--accent);
@@ -108,7 +113,7 @@ enum WebDetail {
     /// The spike's markdown → HTML body. Escapes source HTML first (pasted content can never
     /// inject markup or reference a remote resource — the §2 contract), then renders the subset
     /// the snapshot fixture exercises.
-    static func renderBody(_ md: String) -> String {
+    static func renderBody(_ md: String, transcriptStart: Int? = nil) -> String {
         // Same cap as MarkdownRender: a megabyte file renders as escaped plain text, never styled.
         guard md.count <= MarkdownRender.renderCap else { return "<pre>" + esc(md) + "</pre>" }
         var out: [String] = []
@@ -161,17 +166,28 @@ enum WebDetail {
             }
             // Transcript stamp line: "[HH:MM:SS] Speaker: text" — stamp/speaker/text columns.
             // The SAME parser as MarkdownRender/the seek path judges validity: [99:99:99] is prose.
-            if transcriptLineStamp(line) != nil,
+            if let parsed = transcriptLineStamp(line),
                let r = line.range(of: #"^\[\d{2}:\d{2}:\d{2}\]"#, options: .regularExpression) {
                 closeLists()
-                let stamp = String(line[r])
+                let stampText = String(line[r])
+                // Same mint as the NSTextView path: offset from the SHARED pure functions, so a
+                // clicked stamp seeks identically on either surface. No audio start → plain text.
+                let stamp: String
+                if let start = transcriptStart,
+                   let link = macrecSeekLink(offsetSeconds: transcriptSeekOffset(
+                       lineSeconds: parsed.clockSeconds, startSeconds: start)) {
+                    stamp = "<a class=\"stamp\" href=\"\(link.absoluteString)\" title=\"Play from here\">"
+                        + esc(stampText) + "</a>"
+                } else {
+                    stamp = "<span class=\"stamp\">" + esc(stampText) + "</span>"
+                }
                 var rest = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
                 var who = ""
                 if let w = rest.range(of: #"^\S{1,12}:"#, options: .regularExpression) {
                     who = String(rest[w].dropLast())
                     rest = String(rest[w.upperBound...]).trimmingCharacters(in: .whitespaces)
                 }
-                out.append("<div class=\"say\"><span class=\"stamp\">" + esc(stamp) + "</span>"
+                out.append("<div class=\"say\">" + stamp
                     + "<span class=\"who\">" + inline(who) + "</span>"
                     + "<span class=\"text\">" + inline(rest) + "</span></div>")
                 continue
@@ -211,7 +227,10 @@ enum WebDetail {
                 }
                 if let box = taskBox(item.text) {
                     if listStack.last != "tasks" { closeLists(); openList("ul", cls: "tasks") }
-                    out.append("<li class=\"\(box.checked ? "done" : "open")\">" + inline(box.text) + "</li>")
+                    let srcLine = i - 1   // the toggler edits THIS source line (checkboxLineIndex)
+                    out.append("<li class=\"\(box.checked ? "done" : "open")\">"
+                        + "<a class=\"box\" href=\"macrec-check://\(srcLine)\" aria-label=\"toggle\"></a>"
+                        + inline(box.text) + "</li>")
                     continue
                 }
                 let want = item.level + 1
@@ -231,10 +250,10 @@ enum WebDetail {
         return out.joined(separator: "\n")
     }
 
-    static func page(_ md: String) -> String {
+    static func page(_ md: String, transcriptStart: Int? = nil) -> String {
         // CSP: no network, ever (§2). Inline style is the spike's own; everything else is denied.
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
-            + "<style>\(css)</style>\n" + renderBody(md)
+            + "<style>\(css)</style>\n" + renderBody(md, transcriptStart: transcriptStart)
     }
 
     // MARK: parsing helpers (spike-scoped; W1 ports MarkdownRender's full contract + fixtures)
@@ -404,7 +423,7 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         switch webNavigationDecision(scheme: action.request.url?.scheme, fileInAllowedRoot: true) {
         case .allowLocal: decisionHandler(.allow)
-        case .openExternally, .deny: decisionHandler(.cancel)
+        case .openExternally, .appEvent, .deny: decisionHandler(.cancel)   // the spike routes nowhere
         }
     }
 }
@@ -418,6 +437,9 @@ func libraryDocIsWebSurface(pickerHidden: Bool, segment: Int, showingSummaryFile
 
 /// The Library detail's web surface (W1: Summary only).
 final class DetailWebView: WKWebView, WKNavigationDelegate {
+    /// seek/checkbox events minted by the renderer, handed back to the hosting window.
+    var onAppLink: ((URL) -> Void)?
+
     init() {
         super.init(frame: .zero, configuration: WKWebViewConfiguration())
         navigationDelegate = self
@@ -438,6 +460,9 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
             decisionHandler(.allow)
         case .openExternally:
             if let u = action.request.url { NSWorkspace.shared.open(u) }
+            decisionHandler(.cancel)
+        case .appEvent:
+            if let u = action.request.url { onAppLink?(u) }
             decisionHandler(.cancel)
         case .deny:
             decisionHandler(.cancel)

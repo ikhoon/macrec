@@ -520,6 +520,16 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains(">e<")   // ragged truncates
                   && WebDetail.renderBody("[w](https://e/Rust_(lang))").contains("href=\"https://e/Rust_(lang)\"")
                   && !WebDetail.renderBody("[99:99:99] Me: x").contains("class=\"stamp\""))  // shared stamp parser bounds
+        // W2: the web transcript mints the SAME seek links as the text view (shared offset math),
+        // checkbox anchors carry the SOURCE line the toggler edits, and the app schemes route
+        // back into the app — never to the system. No audio start → a stamp stays plain.
+        check("webdetail: seek mints via shared math, checkbox anchors carry source lines",
+              WebDetail.renderBody("[14:01:12] Me: hi", transcriptStart: 50400).contains("href=\"macrec-seek:72\"")
+                  && !WebDetail.renderBody("[14:01:12] Me: hi").contains("macrec-seek")
+                  && WebDetail.renderBody("- [ ] a\n- [x] b").contains("macrec-check://0")
+                  && WebDetail.renderBody("- [ ] a\n- [x] b").contains("macrec-check://1")
+                  && webNavigationDecision(scheme: "macrec-seek", fileInAllowedRoot: false) == .appEvent
+                  && webNavigationDecision(scheme: "macrec-check", fileInAllowedRoot: false) == .appEvent)
         // W1 §2 pins: the CSP ships in every page, and a crafted link URL cannot break out of its
         // href attribute (quotes escape — the P0 the security pass caught).
         check("webdetail: CSP meta ships and hostile link URLs stay inside their attribute",
