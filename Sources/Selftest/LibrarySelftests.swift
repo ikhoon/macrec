@@ -65,17 +65,17 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     check("library: tray row opens the Library ON the summary AND the digest (in-app, not Finder)",
           LibraryWindow.shared.showSelectingForTest(wSum) == wSum      // transcript → its Summary
               && LibraryWindow.shared.showSelectingForTest(wDig) == wDig)   // digest → its own file (picker hidden)
-    // W1 WIRING, not just the pure decision: opening ON the summary must land the WEB surface;
-    // flipping to Transcript must swap back to the text scroll (a routed-but-never-shown webview
-    // would pass every pure check and ship a blank pane).
+    // W2 WIRING, not just the pure decision: a transcript entry's BOTH document views land the
+    // WEB surface; a digest lands the text surface (a routed-but-never-shown webview would pass
+    // every pure check and ship a blank pane).
     _ = LibraryWindow.shared.showSelectingForTest(wSum)
     let webOnSummary = LibraryWindow.shared.docSurfaceIsWebForTest
     LibraryWindow.shared.pickDocForTest(1)
-    let textOnTranscript = !LibraryWindow.shared.docSurfaceIsWebForTest
-    LibraryWindow.shared.pickDocForTest(0)
-    let webAgain = LibraryWindow.shared.docSurfaceIsWebForTest
-    check("webdetail: Summary shows the WEB surface, Transcript swaps back (wiring)",
-          webOnSummary && textOnTranscript && webAgain)
+    let webOnTranscript = LibraryWindow.shared.docSurfaceIsWebForTest
+    _ = LibraryWindow.shared.showSelectingForTest(wDig)
+    let textOnDigest = !LibraryWindow.shared.docSurfaceIsWebForTest
+    check("webdetail: transcript views take the WEB surface, a digest stays native (wiring)",
+          webOnSummary && webOnTranscript && textOnDigest)
     // A target on disk but NOT indexed (orphaned summary / custom-named digest) renders IN-APP directly
     // — never a dead click, never Finder (review P1). An absent file → nil.
     let orphan = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -543,11 +543,10 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("## S\n> quoted").contains("note")
                   && WebDetail.renderBody("[14:01:12] Me: hello").contains("<span class=\"who\">Me</span>")
                   && !WebDetail.renderBody("- just a sentence\n- another plain one").contains("<dl"))
-        check("webdetail: the Summary reading view — and only it — takes the web surface",
-              libraryDocIsWebSurface(pickerHidden: false, segment: 0, showingSummaryFile: true)
-                  && !libraryDocIsWebSurface(pickerHidden: false, segment: 1, showingSummaryFile: true)   // transcript
-                  && !libraryDocIsWebSurface(pickerHidden: true, segment: 0, showingSummaryFile: true)    // no picker (audio/standalone)
-                  && !libraryDocIsWebSurface(pickerHidden: false, segment: 0, showingSummaryFile: false)) // summary absent
+        check("webdetail: transcript documents take the web surface; digest and audio stay native (W2)",
+              libraryDocIsWebSurface(kind: .transcript)
+                  && !libraryDocIsWebSurface(kind: .digest)   // W3's turn
+                  && !libraryDocIsWebSurface(kind: .audio))   // no document — the plain message pane
         check("webdetail: caps hold — megabyte docs go plain <pre>, bracket-flood lines skip styling",
               WebDetail.renderBody(String(repeating: "x", count: MarkdownRender.renderCap + 1)).hasPrefix("<pre>")
                   && !WebDetail.inline(String(repeating: "[", count: MarkdownRender.inlineLineCap + 1)).contains("<")

@@ -429,16 +429,18 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
 }
 
 /// Which surface shows the current document — ONE decision for visibility and routing (the
-/// enablement-and-action rule): the web surface renders exactly the SUMMARY reading view.
-/// Transcript (seek links) and plain/audio messages stay on the NSTextView until W2.
-func libraryDocIsWebSurface(pickerHidden: Bool, segment: Int, showingSummaryFile: Bool) -> Bool {
-    !pickerHidden && segment == 0 && showingSummaryFile
+/// enablement-and-action rule). W2: a transcript entry's documents (summary AND transcript
+/// views) render web; digests wait for W3, audio/plain/standalone stay on the NSTextView.
+func libraryDocIsWebSurface(kind: LibraryEntry.Kind) -> Bool {
+    kind == .transcript
 }
 
 /// The Library detail's web surface (W1: Summary only).
 final class DetailWebView: WKWebView, WKNavigationDelegate {
     /// seek/checkbox events minted by the renderer, handed back to the hosting window.
     var onAppLink: ((URL) -> Void)?
+    /// True once the current document finished loading — the snapshot composite waits on this.
+    private(set) var isLoaded = false
 
     init() {
         super.init(frame: .zero, configuration: WKWebViewConfiguration())
@@ -449,7 +451,12 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
 
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("nib-less") }
 
-    func show(markdown: String) { loadHTMLString(WebDetail.page(markdown), baseURL: nil) }
+    func show(markdown: String, transcriptStart: Int? = nil) {
+        isLoaded = false
+        loadHTMLString(WebDetail.page(markdown, transcriptStart: transcriptStart), baseURL: nil)
+    }
+
+    func webView(_: WKWebView, didFinish _: WKNavigation!) { isLoaded = true }
 
     func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

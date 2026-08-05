@@ -435,6 +435,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         rightScroll.documentView = textView
         rightScroll.hasVerticalScroller = true
         detailWeb.isHidden = true   // applyDocSurface() owns both surfaces' visibility
+        // Web app-events reuse the SAME handler the text view's clicks go through — one decision.
+        detailWeb.onAppLink = { [weak self] url in
+            guard let self else { return }
+            _ = self.textView(self.textView, clickedOnLink: url, at: 0)
+        }
 
         // Audio player bar — between the header and the document.
         playBtn.target = self
@@ -919,7 +924,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             let text = String(decoding: capped, as: UTF8.self)
                 + (data.count > capped.count ? "\n\n… (truncated view — Open shows the full file)" : "")
             if docSurfaceIsWeb(for: e) {
-                detailWeb.show(markdown: text)   // the Summary reading view (W1)
+                // Seek links only on the TRANSCRIPT view of a row that has audio — the same
+                // condition as the text path, feeding the same shared offset math.
+                let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
+                let start = (showingTranscript && e.audioURL != nil) ? libraryStartSeconds(e.time) : nil
+                detailWeb.show(markdown: text, transcriptStart: start)
             } else {
                 // Seek links only on the TRANSCRIPT view of a row that has audio: the line stamps and
                 // the stem's start minute are both wall-clock, so their difference is the play offset.
@@ -936,10 +945,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         textView.scrollToBeginningOfDocument(nil)
     }
 
-    /// The web surface shows exactly the Summary reading view (pure decision, selftested).
+    /// The web surface owns a transcript entry's documents (pure decision, selftested).
     private func docSurfaceIsWeb(for e: LibraryEntry) -> Bool {
-        libraryDocIsWebSurface(pickerHidden: docPicker.isHidden, segment: docPicker.selectedSegment,
-                               showingSummaryFile: e.summaryURL != nil)
+        libraryDocIsWebSurface(kind: e.kind)
     }
 
     /// ONE visibility decision for the two document surfaces — every path that swaps sections or
@@ -1589,6 +1597,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     func loadFixtureForTest(_ days: [LibraryDay]) {
         fixtureDays = days
         if window == nil { build() }
+        // Tests must never write the user's window geometry (the a1d3705 rule), and the web
+        // surface only paints in an ORDERED window — so detach autosave and park it offscreen.
+        window?.setFrameAutosaveName("")
+        window?.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window?.orderFrontRegardless()
         refresh()
         // Select the richest fixture row (summary + audio) so the picker AND the player bar are
         // laid out — the layout guard and the snapshot must see every control that can exist.
@@ -1872,6 +1885,23 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// UI TEST KIT (see `macrec library-snapshot`): render the fixture-filled window to a PNG.
     /// Taller than the layout guard's 860×540 on purpose: the fixture document's transcript section
     /// (the seek-link stamps) sits at the bottom, and the eyeball check must actually see it.
+    /// The web pane's pixels, via WebKit (harness-only: pumps the loop until the load + capture
+    /// finish, bounded). nil when the text surface is showing — the composite then draws nothing.
+    private func captureWebSurfaceForSnapshot() -> NSImage? {
+        guard !detailWeb.isHidden, detailWeb.frame.width > 1 else { return nil }
+        let deadline = Date().addingTimeInterval(3)
+        while !detailWeb.isLoaded, Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        var out: NSImage?
+        var done = false
+        detailWeb.takeSnapshot(with: nil) { img, _ in out = img; done = true }
+        while !done, Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        return out
+    }
+
     func snapshot(to dir: URL, size: NSSize = NSSize(width: 860, height: 960)) -> [URL] {
         guard let win = window, let content = win.contentView else { return [] }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1880,6 +1910,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         RunLoop.current.run(until: Date().addingTimeInterval(0.08))
         let bounds = content.bounds
         guard bounds.width > 1, bounds.height > 1 else { return [] }
+        let webImg = captureWebSurfaceForSnapshot()   // BEFORE lockFocus — it pumps the loop
         let img = NSImage(size: bounds.size)
         img.lockFocus()
         win.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1887,6 +1918,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             NSRect(origin: .zero, size: bounds.size).fill()
             if let ctx = NSGraphicsContext.current {
                 content.displayIgnoringOpacity(bounds, in: ctx)
+            }
+            // displayIgnoringOpacity cannot paint an out-of-process WKWebView — paste WebKit's own
+            // capture into the pane's rect so the shot shows what the user sees, not a hole.
+            if let webImg {
+                webImg.draw(in: content.convert(detailWeb.bounds, from: detailWeb))
             }
         }
         img.unlockFocus()
