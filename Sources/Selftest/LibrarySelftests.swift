@@ -550,7 +550,11 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && WebDetail.renderBody("- [ ] a\n- [x] b").contains("macrec-check://0")
                   && WebDetail.renderBody("- [ ] a\n- [x] b").contains("macrec-check://1")
                   && webNavigationDecision(scheme: "macrec-seek", fileInAllowedRoot: false) == .appEvent
-                  && webNavigationDecision(scheme: "macrec-check", fileInAllowedRoot: false) == .appEvent)
+                  && webNavigationDecision(scheme: "macrec-check", fileInAllowedRoot: false) == .appEvent
+                  // Document CONTENT can never mint app events — a pasted link stays plain text.
+                  && !WebDetail.renderBody("[x](macrec-check://12)").contains("<a href=\"macrec-check")
+                  && !WebDetail.renderBody("[s](macrec-seek:9)").contains("<a href=\"macrec-seek")
+                  && LibraryWindow.shared.paneLayoutContractForTest)
         // W1 §2 pins: the CSP ships in every page, and a crafted link URL cannot break out of its
         // href attribute (quotes escape — the P0 the security pass caught).
         check("webdetail: CSP meta ships and hostile link URLs stay inside their attribute",

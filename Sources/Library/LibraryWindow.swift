@@ -99,6 +99,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     private var listScroll: NSScrollView!   // the day/entry outline — swapped with monthView in the left pane
     private let textView = NSTextView()
     private let detailWeb = DetailWebView()
+    private let paneSeparator = NSBox()
     private let headerLabel = NSTextField(labelWithString: "")
     private let docPicker = MonoSegmented(labels: ["Summary", "Transcript"])   // was default-styled → accent-blue
     private let openBtn = NSButton(title: "Open", target: nil, action: nil)
@@ -494,7 +495,6 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
         // The chrome→document seam is a DRAWN boundary (system separator, adapts to dark and
         // Increase Contrast) — measured, the color abut alone was 1.0008:1 in dark: invisible.
-        let paneSeparator = NSBox()
         paneSeparator.boxType = .separator
         let right = NSStackView(views: [head, summaryBar, playerBar, paneSeparator, rightScroll, detailWeb, livePane, statusPane])
         right.orientation = .vertical
@@ -584,6 +584,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         // Library chrome hides wholesale outside its section; inside it, showEntry state rules.
         headBar.isHidden = !lib || selected == nil && standaloneURL == nil
         summaryBar.isHidden = headBar.isHidden
+        paneSeparator.isHidden = headBar.isHidden   // the seam belongs to the document chrome
         playerBar.isHidden = !lib || selected?.audioURL == nil
         applyDocSurface()
         if lib { applyHeaderActions() }
@@ -1809,6 +1810,17 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// Which surface is showing — the selftest asserts the WIRING, not just the pure decision.
     var docSurfaceIsWebForTest: Bool { !detailWeb.isHidden }
 
+    /// The in-window integration contract (critique round): fixed player-bar height, the shared
+    /// 36pt content column, and a DRAWN chrome→document seam. Pinned so refactors can't silently
+    /// drop what the pixel critics fixed.
+    var paneLayoutContractForTest: Bool {
+        playerBar.constraints.contains { $0.firstAttribute == .height && $0.constant == 34 }
+            && headBar.edgeInsets.left == 36 && summaryBar.edgeInsets.left == 36
+            && playerBar.edgeInsets.left == 36
+            && (playerBar.superview as? NSStackView)?.arrangedSubviews
+            .contains { ($0 as? NSBox)?.boxType == .separator } == true
+    }
+
     /// Reads the TEXT surface only. Returns "" while the web surface is active so a test can
     /// never "verify" summary content by reading the hidden text view (review: hole #4).
     var docTextForTest: String {
@@ -1911,14 +1923,20 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// finish, bounded). nil when the text surface is showing — the composite then draws nothing.
     private func captureWebSurfaceForSnapshot() -> NSImage? {
         guard !detailWeb.isHidden, detailWeb.frame.width > 1 else { return nil }
-        let deadline = Date().addingTimeInterval(3)
-        while !detailWeb.isLoaded, Date() < deadline {
+        let loadDeadline = Date().addingTimeInterval(3)
+        while !detailWeb.isLoaded, Date() < loadDeadline {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
         }
+        guard detailWeb.isLoaded else { elog("snapshot: web pane never finished loading"); return nil }
         var out: NSImage?
         var done = false
-        detailWeb.takeSnapshot(with: nil) { img, _ in out = img; done = true }
-        while !done, Date() < deadline {
+        detailWeb.takeSnapshot(with: nil) { img, err in
+            if let err { elog("snapshot: web capture failed — \(err)") }
+            out = img
+            done = true
+        }
+        let capDeadline = Date().addingTimeInterval(3)   // a slow load must not eat the capture budget
+        while !done, Date() < capDeadline {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
         }
         return out
@@ -1933,6 +1951,12 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         let bounds = content.bounds
         guard bounds.width > 1, bounds.height > 1 else { return [] }
         let webImg = captureWebSurfaceForSnapshot()   // BEFORE lockFocus — it pumps the loop
+        // A visible web pane with NO capture — or a BLANK one — must FAIL the shot: the native
+        // chrome's brightness would sail past snapshotIsBlank and a hole would pass as valid.
+        if !detailWeb.isHidden, detailWeb.frame.width > 1 {
+            guard let webImg, let t = webImg.tiffRepresentation, let r = NSBitmapImageRep(data: t),
+                  !snapshotIsBlank(r) else { return [] }
+        }
         let img = NSImage(size: bounds.size)
         img.lockFocus()
         win.effectiveAppearance.performAsCurrentDrawingAppearance {

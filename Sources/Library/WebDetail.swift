@@ -166,10 +166,9 @@ enum WebDetail {
             }
             // Transcript stamp line: "[HH:MM:SS] Speaker: text" — stamp/speaker/text columns.
             // The SAME parser as MarkdownRender/the seek path judges validity: [99:99:99] is prose.
-            if let parsed = transcriptLineStamp(line),
-               let r = line.range(of: #"^\[\d{2}:\d{2}:\d{2}\]"#, options: .regularExpression) {
+            if let parsed = transcriptLineStamp(line) {
                 closeLists()
-                let stampText = String(line[r])
+                let stampText = String(line.prefix(parsed.length))
                 // Same mint as the NSTextView path: offset from the SHARED pure functions, so a
                 // clicked stamp seeks identically on either surface. No audio start → plain text.
                 let stamp: String
@@ -181,7 +180,7 @@ enum WebDetail {
                 } else {
                     stamp = "<span class=\"stamp\">" + esc(stampText) + "</span>"
                 }
-                var rest = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                var rest = String(line.dropFirst(parsed.length)).trimmingCharacters(in: .whitespaces)
                 var who = ""
                 if let w = rest.range(of: #"^\S{1,12}:"#, options: .regularExpression) {
                     who = String(rest[w].dropLast())
@@ -344,10 +343,12 @@ enum WebDetail {
         t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
         t = regex(t, #"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#) { m in
             let scheme = URL(string: m[1])?.scheme
-            // The spike renders only allowlisted-scheme links as anchors; everything else stays text.
+            // Document CONTENT may only mint outward links. App events (macrec-seek/check) are the
+            // renderer's own to mint — a pasted [x](macrec-check://12) must stay plain text, or a
+            // crafted document could flip its own lines on a click (review P1).
             switch webNavigationDecision(scheme: scheme, fileInAllowedRoot: true) {
-            case .deny: return m[0]
-            default: return "<a href=\"\(m[1])\">\(m[0])</a>"
+            case .allowLocal, .openExternally: return "<a href=\"\(m[1])\">\(m[0])</a>"
+            case .appEvent, .deny: return m[0]
             }
         }
         t = regex(t, #"\*\*([^*]+)\*\*"#) { "<strong>\($0[0])</strong>" }
