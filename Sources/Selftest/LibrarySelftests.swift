@@ -76,6 +76,27 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     let textOnDigest = !LibraryWindow.shared.docSurfaceIsWebForTest
     check("webdetail: transcript views take the WEB surface, a digest stays native (wiring)",
           webOnSummary && webOnTranscript && textOnDigest)
+    // W2 BRIDGE scenario: a checkbox click arriving from the WEB surface routes through the ONE
+    // shared handler, flips the SOURCE file, and the pane stays web after the re-render. The seek
+    // arm is covered for ROUTING (no audio → handled quietly); audible seek is install-QA.
+    let bridgeFile = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("macrec-bridge-\(UUID().uuidString).md")
+    try? "# t\n\n- [ ] track me\n".write(to: bridgeFile, atomically: true, encoding: .utf8)
+    LibraryWindow.shared.loadFixtureForTest([LibraryDay(day: "2026-03-02", entries: [
+        LibraryEntry(day: "2026-03-02", time: "14:00", title: "bridge", kind: .transcript,
+                     url: bridgeFile, summaryURL: nil, audioURL: nil),
+    ])])
+    _ = LibraryWindow.shared.showSelectingForTest(bridgeFile)
+    let bridgeWeb = LibraryWindow.shared.docSurfaceIsWebForTest
+    _ = LibraryWindow.shared.textView(NSTextView(), clickedOnLink: URL(string: "macrec-check://2")!, at: 0)
+    let bridgeFlipped = (try? String(contentsOf: bridgeFile, encoding: .utf8))?.contains("- [x] track me") == true
+    let seekRouted = LibraryWindow.shared.textView(NSTextView(), clickedOnLink: URL(string: "macrec-seek:5")!, at: 0)
+    let copyParity = LibraryWindow.shared.copyDocTextForTest == (try? String(contentsOf: bridgeFile, encoding: .utf8))
+    check("webdetail: the web bridge flips the source checkbox; seek routes; Copy reads the file",
+          bridgeWeb && bridgeFlipped && seekRouted && copyParity
+              && LibraryWindow.shared.docSurfaceIsWebForTest)   // still web after the re-render
+    try? FileManager.default.removeItem(at: bridgeFile)
+    LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())   // restore the rich default
     // A target on disk but NOT indexed (orphaned summary / custom-named digest) renders IN-APP directly
     // — never a dead click, never Finder (review P1). An absent file → nil.
     let orphan = URL(fileURLWithPath: NSTemporaryDirectory())

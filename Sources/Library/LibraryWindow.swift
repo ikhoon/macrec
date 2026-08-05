@@ -1300,6 +1300,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     }
 
     /// The raw text of the doc currently shown (summary or transcript) — what Copy puts on the clipboard.
+    var copyDocTextForTest: String? { copyDocText() }
+
     private func copyDocText() -> String? {
         guard let url = currentDocURL() else { return nil }
         return try? String(contentsOf: url, encoding: .utf8)
