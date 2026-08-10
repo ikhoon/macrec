@@ -73,13 +73,6 @@ func libraryRoots(transcripts: String, summaryOut: String, dailyOut: String, aud
 /// The window's own palette. The document pane is warm paper (WebDetail's tokens); the chrome used
 /// to be stock white/black beside it, which read as two products stapled at the divider. These are
 /// the same family, one step cooler, so the frame belongs to the page it holds.
-enum LibraryChrome {
-    /// Selection reads as chosen without borrowing the document's accent: the amber belongs to the
-    /// page (links, checkboxes, headings), and a control surface that wears it stops reading as a
-    /// control surface. This is AppKit's own unemphasized token, drawn as a rounded pill.
-    static let selection = NSColor.unemphasizedSelectedContentBackgroundColor
-}
-
 final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NSOutlineViewDelegate,
     NSSplitViewDelegate, AVAudioPlayerDelegate, NSSearchFieldDelegate {
     static let shared = LibraryWindow()
@@ -599,7 +592,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             // never re-adapts, so a dynamic color froze to build-time appearance and showed a dark pill
             // in light mode. A 0.12 label alpha was also invisible in light, so the active section read
             // as unselected ("무반응"). This gray reads on both backgrounds; bold marks the active row.
-            b.layer?.backgroundColor = on ? LibraryChrome.selection.cgColor : nil
+            b.layer?.backgroundColor = on ? NSColor.gray.withAlphaComponent(0.28).cgColor : nil
             b.font = .systemFont(ofSize: 13, weight: on ? .semibold : .medium)
         }
         let lib = new == .library
@@ -1510,7 +1503,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         // warm document, and the emphasized blue belongs to no palette here at all.
         override func drawSelection(in dirtyRect: NSRect) {
             guard selectionHighlightStyle != .none, isSelected else { return }
-            LibraryChrome.selection.setFill()
+            // Drawn, not a layer color, so it re-resolves per appearance; and the app's own
+            // unemphasized token rather than the document's amber — the accent belongs to the page.
+            NSColor.unemphasizedSelectedContentBackgroundColor.setFill()
             NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 6, yRadius: 6).fill()
         }
     }
