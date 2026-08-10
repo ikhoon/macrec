@@ -1,11 +1,11 @@
 import AppKit
 import WebKit
 
-// MARK: - W0 spike: the detail document as local HTML (DESIGN-webview-ui.md)
+// MARK: - the detail document as local HTML (DESIGN-webview-ui.md)
 
-// Proves the two gating unknowns before W1 commits: (1) an offscreen WKWebView can be snapshotted
-// (snapshotIsBlank refuses a blank), (2) the navigation policy is a pure, selftestable decision.
-// The markdown subset here covers the snapshot fixture; the full MarkdownRender contract ports in W1.
+// The Library's documents — transcripts, summaries, digests — render here, in a WKWebView fed
+// local HTML. The markdown contract these rules honor (caps, table gate, link allowlist) is
+// MarkdownRules, shared with the exporters so the two can never drift.
 
 /// Where a navigation may go. Pure — the WKNavigationDelegate just executes this verdict (#181-style
 /// selftested decision; the webview must NEVER touch the network, see DESIGN-webview-ui.md §2).
@@ -116,8 +116,8 @@ enum WebDetail {
     /// inject markup or reference a remote resource — the §2 contract), then renders the subset
     /// the snapshot fixture exercises.
     static func renderBody(_ md: String, transcriptStart: Int? = nil, baseURL: URL? = nil) -> String {
-        // Same cap as MarkdownRender: a megabyte file renders as escaped plain text, never styled.
-        guard md.count <= MarkdownRender.renderCap else { return "<pre>" + esc(md) + "</pre>" }
+        // The shared cap: a megabyte file renders as escaped plain text, never styled.
+        guard md.count <= MarkdownRules.renderCap else { return "<pre>" + esc(md) + "</pre>" }
         var out: [String] = []
         var listStack: [String] = []   // open list tags: "ul" | "ol" | "tasks"
         var inFence = false
@@ -167,7 +167,7 @@ enum WebDetail {
                 continue
             }
             // Transcript stamp line: "[HH:MM:SS] Speaker: text" — stamp/speaker/text columns.
-            // The SAME parser as MarkdownRender/the seek path judges validity: [99:99:99] is prose.
+            // The SAME parser the seek path uses judges validity: [99:99:99] is prose.
             if let parsed = transcriptLineStamp(line) {
                 closeLists()
                 let stampText = String(line.prefix(parsed.length))
@@ -194,7 +194,7 @@ enum WebDetail {
                 continue
             }
             // Pipe table: a |-row becomes one only when the NEXT line is a separator with a MATCHING
-            // cell count (MarkdownRender's gate — prose with a stray "|" never turns into a grid).
+            // cell count (the shared gate — prose with a stray "|" never turns into a grid).
             // Ragged body rows pad/truncate to the header's width.
             if line.contains("|"), i < lines.count,
                isTableSeparator(lines[i].trimmingCharacters(in: .whitespaces)),
@@ -257,7 +257,7 @@ enum WebDetail {
             + "<style>\(css)</style>\n" + renderBody(md, transcriptStart: transcriptStart, baseURL: baseURL)
     }
 
-    // MARK: parsing helpers (spike-scoped; W1 ports MarkdownRender's full contract + fixtures)
+    // MARK: parsing helpers
 
     /// Reverses esc() — the inline regexes run over ESCAPED text, so a captured URL must come back
     /// to its real characters before URL parsing (or "&amp;" lands in the link and a crafted quote
@@ -349,9 +349,9 @@ enum WebDetail {
 
     /// Inline styling on an ESCAPED line: code span, [text](url), **bold**, *italic*, bare URL.
     static func inline(_ s: String, baseURL: URL? = nil) -> String {
-        // MarkdownRender's guard, same constant: pathological bracket floods backtrack
+        // The shared guard, same constant: pathological bracket floods backtrack
         // quadratically, and no real document has a 4k-char LINE that needs styling.
-        guard s.count <= MarkdownRender.inlineLineCap else { return esc(s) }
+        guard s.count <= MarkdownRules.inlineLineCap else { return esc(s) }
         var t = esc(s)
         t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
         t = regex(t, #"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#) { m in
@@ -360,7 +360,7 @@ enum WebDetail {
             // while the text view opened it. Document CONTENT may still only mint OUTWARD links:
             // app events are the renderer's own to mint, or a pasted [x](macrec-check://12) could
             // flip the document's own lines on a click.
-            guard let url = MarkdownRender.resolveLink(unesc(m[1]), baseURL: baseURL) else { return m[0] }
+            guard let url = MarkdownRules.resolveLink(unesc(m[1]), baseURL: baseURL) else { return m[0] }
             switch webNavigationDecision(scheme: url.scheme, fileInAllowedRoot: false) {
             case .openExternally: return "<a href=\"\(esc(url.absoluteString))\">\(m[0])</a>"
             case .allowLocal, .appEvent, .deny: return m[0]
@@ -445,10 +445,10 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
 }
 
 /// Which surface shows the current document — ONE decision for visibility and routing (the
-/// enablement-and-action rule). W2: a transcript entry's documents (summary AND transcript
-/// views) render web; digests wait for W3, audio/plain/standalone stay on the NSTextView.
+/// enablement-and-action rule). W3: every DOCUMENT renders web — transcripts, their summaries and
+/// digests alike. An audio-only row has no document at all; it gets the plain message pane.
 func libraryDocIsWebSurface(kind: LibraryEntry.Kind) -> Bool {
-    kind == .transcript
+    kind != .audio
 }
 
 /// The Library detail's web surface (W1: Summary only).
@@ -458,6 +458,9 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
     /// True once the current document finished loading — the snapshot composite waits on this.
     private(set) var isLoaded = false
     private var current: WKNavigation?
+    /// What the window last handed this view — the selftest's window onto a re-render it cannot
+    /// read out of the (out-of-process) DOM.
+    private(set) var lastHTML = ""
 
     init() {
         super.init(frame: .zero, configuration: WKWebViewConfiguration())
@@ -470,6 +473,7 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
 
     func show(markdown: String, transcriptStart: Int? = nil, baseURL: URL? = nil) {
         isLoaded = false
+        lastHTML = WebDetail.page(markdown, transcriptStart: transcriptStart, baseURL: baseURL)
         // baseURL stays nil: the page must never resolve or fetch anything itself (§2). Document
         // links are resolved to absolute URLs at RENDER time instead.
         current = loadHTMLString(WebDetail.page(markdown, transcriptStart: transcriptStart,

@@ -73,9 +73,9 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     LibraryWindow.shared.pickDocForTest(1)
     let webOnTranscript = LibraryWindow.shared.docSurfaceIsWebForTest
     _ = LibraryWindow.shared.showSelectingForTest(wDig)
-    let textOnDigest = !LibraryWindow.shared.docSurfaceIsWebForTest
-    check("webdetail: transcript views take the WEB surface, a digest stays native (wiring)",
-          webOnSummary && webOnTranscript && textOnDigest)
+    let webOnDigest = LibraryWindow.shared.docSurfaceIsWebForTest
+    check("webdetail: every document view lands on the WEB surface (wiring)",
+          webOnSummary && webOnTranscript && webOnDigest)
     // W2 BRIDGE scenario: a checkbox click arriving from the WEB surface routes through the ONE
     // shared handler, flips the SOURCE file, and the pane stays web after the re-render. The seek
     // arm is covered for ROUTING (no audio → handled quietly); audible seek is install-QA.
@@ -396,7 +396,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     _ = LibraryWindow.shared.showSelectingForTest(cbFile)   // standalone render of the fixture
     LibraryWindow.shared.toggleCheckbox(atSourceLine: 2)
     let cbFlipped = (try? String(contentsOf: cbFile, encoding: .utf8))?.contains("- [x] draft") == true
-    let cbRendered = LibraryWindow.shared.docTextForTest.contains("☑")
+    let cbRendered = LibraryWindow.shared.docHTMLForTest.contains("class=\"done\"")
     LibraryWindow.shared.toggleCheckbox(atSourceLine: 0)   // "# t" is no task → the refusal must surface
     let cbRefusalSurfaced = LibraryWindow.shared.checkboxFailureForTest?.contains("changed since") == true
     try? FileManager.default.removeItem(at: cbFile)
@@ -479,16 +479,6 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     // Markdown rendering — the exact shapes macrec's own documents emit, plus the garbage that
     // must degrade to plain text instead of crashing (calendar-notes art, unterminated markers).
     do {
-        func fontAt(_ s: NSAttributedString, _ needle: String) -> NSFont? {
-            let r = (s.string as NSString).range(of: needle)
-            guard r.location != NSNotFound else { return nil }
-            return s.attribute(.font, at: r.location, effectiveRange: nil) as? NSFont
-        }
-        func linkAt(_ s: NSAttributedString, _ needle: String) -> URL? {
-            let r = (s.string as NSString).range(of: needle)
-            guard r.location != NSNotFound else { return nil }
-            return s.attribute(.link, at: r.location, effectiveRange: nil) as? URL
-        }
         let md = """
         # Title
         ## Section
@@ -501,35 +491,16 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         plain *italic* tail
         """
         let base = URL(fileURLWithPath: "/t/2026-03/doc.md")
-        let r = MarkdownRender.render(md, baseURL: base)
-        let title = fontAt(r, "Title"), section = fontAt(r, "Section"), bold = fontAt(r, "bold")
-        let code = fontAt(r, "code")
-        check("markdown: headings scale, bold bolds, code goes mono, bullets become bullets",
-              (title?.pointSize ?? 0) > (section?.pointSize ?? 0)
-                  && (section?.pointSize ?? 0) > 13
-                  && (bold?.fontDescriptor.symbolicTraits.contains(.bold) ?? false)
-                  && (code?.fontDescriptor.symbolicTraits.contains(.monoSpace) ?? false)
-                  && r.string.contains("•  bullet")
-                  && r.string.contains("1.  numbered")
-                  && !r.string.contains("**")         // markers consumed
-                  && !r.string.contains("# Title"))   // hashes consumed
-        check("markdown: links resolve (relative against the doc, bare URL sans trailing dot)",
-              linkAt(r, "audio")?.path == "/t/a/x.wav"
-                  && linkAt(r, "example.com")?.absoluteString == "https://example.com/page"
-                  && r.string.contains("page.")   // the sentence dot stayed as text
-                  && MarkdownRender.resolveLink("javascript:alert(1)", baseURL: base) == nil
-                  && MarkdownRender.resolveLink("https://ok.example", baseURL: nil) != nil)
-        check("markdown: calendar art and unterminated markers stay plain, never crash",
-              r.string.contains("-::~:~:: calendar art ::~:~::-")
-                  && !MarkdownRender.render("**unterminated\n`lone tick\n*stars **everywhere",
-                                            baseURL: nil).string.isEmpty
-                  && MarkdownRender.render("", baseURL: nil).string.isEmpty
-                  && MarkdownRender.render(String(repeating: "x", count: MarkdownRender.renderCap + 1),
-                                           baseURL: nil).length > MarkdownRender.renderCap)
-        let fenced = MarkdownRender.render("```\nraw -::~ art\n```\nafter", baseURL: nil)
-        check("markdown: fences show verbatim mono content without the fence markers",
-              fenced.string.contains("raw -::~ art") && !fenced.string.contains("```")
-                  && (fontAt(fenced, "raw -::~ art")?.fontDescriptor.symbolicTraits.contains(.monoSpace) ?? false))
+        // The link ALLOWLIST is a rule, not a renderer detail — it outlived the attributed-string
+        // renderer that W3 retired, and both the web surface and the exporters read it here.
+        check("markdown rules: web/mail/file/relative resolve, junk and app schemes never do",
+              MarkdownRules.resolveLink("https://ok.example", baseURL: nil) != nil
+                  && MarkdownRules.resolveLink("mailto:a@b.example", baseURL: nil) != nil
+                  && MarkdownRules.resolveLink("obsidian://open?vault=x", baseURL: nil) != nil
+                  && MarkdownRules.resolveLink("../a/x.wav", baseURL: base)?.path == "/t/a/x.wav"
+                  && MarkdownRules.resolveLink("javascript:alert(1)", baseURL: base) == nil
+                  && MarkdownRules.resolveLink("macrec-seek:12", baseURL: nil) == nil
+                  && MarkdownRules.resolveLink("../a/x.wav", baseURL: nil) == nil)
         // W1 (DESIGN-webview-ui.md §4): the HTML renderer honors the SAME earned contract, asserted
         // on its HTML output — structure, gates, escapes — with the incident shapes.
         let wh = WebDetail.renderBody(md)
@@ -538,7 +509,14 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && wh.contains("<strong>bold</strong>") && wh.contains("<code>code</code>")
                   && wh.contains("<ol>") && !wh.contains("**")
                   && !WebDetail.renderBody("<img src=http://evil/x onerror=hack>").contains("<img")
-                  && WebDetail.renderBody("<img src=http://evil/x onerror=hack>").contains("&lt;img"))
+                  && WebDetail.renderBody("<img src=http://evil/x onerror=hack>").contains("&lt;img")
+                  // Garbage degrades to text instead of crashing (calendar art, unterminated
+                  // markers, empty input) and a fence shows verbatim without its markers.
+                  && wh.contains("-::~:~:: calendar art ::~:~::-")
+                  && !WebDetail.renderBody("**unterminated\n`lone tick\n*stars **everywhere").isEmpty
+                  && WebDetail.renderBody("").isEmpty
+                  && WebDetail.renderBody("```\nraw -::~ art\n```\nafter").contains("<pre><code>raw -::~ art")
+                  && !WebDetail.renderBody("```\nraw -::~ art\n```\nafter").contains("```"))
         check("webdetail: CRLF normalizes, seek stamp beats the table branch, cell-count gates tables",
               WebDetail.renderBody("# A\r\n> q\r\n").contains("<h1>A</h1>")
                   && WebDetail.renderBody("[14:01:12] Me: a | b\n|---|---|").contains("class=\"stamp\"")
@@ -591,56 +569,26 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("## S\n> quoted").contains("note")
                   && WebDetail.renderBody("[14:01:12] Me: hello").contains("<span class=\"who\">Me</span>")
                   && !WebDetail.renderBody("- just a sentence\n- another plain one").contains("<dl"))
-        check("webdetail: transcript documents take the web surface; digest and audio stay native (W2)",
+        check("webdetail: every document takes the web surface; an audio row has none (W3)",
               libraryDocIsWebSurface(kind: .transcript)
-                  && !libraryDocIsWebSurface(kind: .digest)   // W3's turn
+                  && libraryDocIsWebSurface(kind: .digest)
                   && !libraryDocIsWebSurface(kind: .audio))   // no document — the plain message pane
         check("webdetail: caps hold — megabyte docs go plain <pre>, bracket-flood lines skip styling",
-              WebDetail.renderBody(String(repeating: "x", count: MarkdownRender.renderCap + 1)).hasPrefix("<pre>")
-                  && !WebDetail.inline(String(repeating: "[", count: MarkdownRender.inlineLineCap + 1)).contains("<")
+              WebDetail.renderBody(String(repeating: "x", count: MarkdownRules.renderCap + 1)).hasPrefix("<pre>")
+                  && !WebDetail.inline(String(repeating: "[", count: MarkdownRules.inlineLineCap + 1)).contains("<")
                   && WebDetail.inline("see https://ok.example/p. next").contains("href=\"https://ok.example/p\"")
                   && WebDetail.inline("see https://ok.example/p. next").contains("</a>. next"))
-        // Review-round regressions, pinned: CRLF files (EventKit notes / Windows-authored docs),
-        // language-tagged fences, one level of parens in link URLs, the scheme allowlist, and the
-        // bracket flood that made the inline regex quadratic (33 s at 40k chars before the cap).
-        let crlf = MarkdownRender.render("## Notes\r\n---\r\nHello\r\n", baseURL: nil)
-        check("markdown: CRLF input renders like LF (rule drawn, no stray carriage returns)",
-              crlf.string.contains("──────────") && !crlf.string.utf16.contains(13)   // \r\n is ONE grapheme
-                  && (fontAt(crlf, "Notes")?.pointSize ?? 0) > 13)
-        let lang = MarkdownRender.render("```swift\nlet x = 1\n```", baseURL: nil)
-        check("markdown: language-tagged fence is consumed, body stays mono",
-              !lang.string.contains("```") && !lang.string.contains("swift")
-                  && (fontAt(lang, "let x = 1")?.fontDescriptor.symbolicTraits.contains(.monoSpace) ?? false))
-        let paren = MarkdownRender.render("[wiki](https://mirror.example.org/wiki/Rust_(lang))", baseURL: nil)
-        check("markdown: link URLs keep balanced parens; scheme allowlist admits mail/obsidian/file",
-              linkAt(paren, "wiki")?.absoluteString == "https://mirror.example.org/wiki/Rust_(lang)"
-                  && MarkdownRender.resolveLink("mailto:a@b.example", baseURL: nil) != nil
-                  && MarkdownRender.resolveLink("obsidian://open?vault=x", baseURL: nil) != nil
-                  && MarkdownRender.resolveLink("file:///tmp/x.md", baseURL: nil) != nil)
-        let flooded = MarkdownRender.render(String(repeating: "[", count: 8000), baseURL: nil)
-        check("markdown: a pathological bracket flood renders plain instead of hanging",
-              flooded.string.contains("[[[") && flooded.length >= 8000)
-        // Tables: header + separator + ragged rows become real NSTextTable blocks; a |-line
-        // without a matching separator stays plain prose.
-        func blocksAt(_ s: NSAttributedString, _ needle: String) -> Int {
-            let r = (s.string as NSString).range(of: needle)
-            guard r.location != NSNotFound,
-                  let p = s.attribute(.paragraphStyle, at: r.location, effectiveRange: nil) as? NSParagraphStyle
-            else { return -1 }
-            return p.textBlocks.count
-        }
-        let table = MarkdownRender.render(
-            "| Owner | Item |\n|---|---|\n| alex | **rollout** plan |\n| sam |\ntail prose", baseURL: nil)
-        check("markdown: pipe tables become bordered table blocks, prose stays prose",
-              blocksAt(table, "Owner") == 1 && blocksAt(table, "rollout") == 1
-                  && !table.string.contains("|") && !table.string.contains("**")
-                  && table.string.contains("tail prose") && blocksAt(table, "tail prose") == 0
-                  && MarkdownRender.render("| x | y |\nno separator", baseURL: nil).string.contains("| x | y |"))
-        // Task-list checkboxes — the summarizer emits action items in this shape.
-        let tasks = MarkdownRender.render("- [ ] call the vendor\n- [x] send minutes", baseURL: nil)
-        check("markdown: task-list items render as checkboxes",
-              tasks.string.contains("☐  call the vendor") && tasks.string.contains("☑  send minutes")
-                  && !tasks.string.contains("[ ]") && !tasks.string.lowercased().contains("[x]"))
+        // Review-round regressions, pinned on the HTML the user reads now: a language-tagged
+        // fence keeps its body and loses its markers, a |-line with NO separator stays prose,
+        // and task markers are consumed into real checkboxes.
+        check("webdetail: language fence, separator-less pipes, and task markers",
+              WebDetail.renderBody("```swift\nlet x = 1\n```").contains("<pre><code>let x = 1")
+                  && !WebDetail.renderBody("```swift\nlet x = 1\n```").contains("swift")
+                  && !WebDetail.renderBody("| x | y |\nno separator").contains("<table>")
+                  && WebDetail.renderBody("| x | y |\nno separator").contains("| x | y |")
+                  && WebDetail.renderBody("- [ ] call the vendor\n- [x] send minutes")
+                  .contains("class=\"done\"")
+                  && !WebDetail.renderBody("- [ ] call the vendor\n- [x] send minutes").contains("[ ]"))
     }
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
@@ -944,26 +892,21 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && macrecSeekSeconds("macrec-seek:-5") == nil
               && macrecSeekSeconds("macrec-seek:abc") == nil
               && macrecSeekSeconds("macrec-seek:inf") == nil
-              && MarkdownRender.resolveLink("macrec-seek:12", baseURL: nil) == nil) // never a normal link
-    // Stamp → link rendering: minted only when the caller passes the recording's start clock.
+              && MarkdownRules.resolveLink("macrec-seek:12", baseURL: nil) == nil) // never a normal link
+    // Stamp → seek rendering, on the surface that ships it: minted only with a start clock, and a
+    // stamped line whose text contains "|" above a separator-looking line must STAY a seek line
+    // (the table branch once ran first and swallowed it — review counterexample).
     do {
-        func linkAt(_ s: NSAttributedString, _ needle: String) -> URL? {
-            let r = (s.string as NSString).range(of: needle)
-            guard r.location != NSNotFound else { return nil }
-            return s.attribute(.link, at: r.location, effectiveRange: nil) as? URL
-        }
         let tmd = "## Transcript\n\n[14:01:12] Me: kickoff begins\n[13:59:58] Me: stamped early"
-        let linked = MarkdownRender.render(tmd, transcriptStart: 50400)
-        // A stamped line with a "|" followed by a separator-looking line must STAY a seek line —
-        // the table branch once ran first and swallowed it (review counterexample).
-        let piped = MarkdownRender.render("[14:01:12] Me: status | update\n|---|---|", transcriptStart: 50400)
-        check("markdown: transcript stamps become macrec-seek links only with a start clock",
-              linkAt(linked, "[14:01:12]")?.absoluteString == "macrec-seek:72"
-                  && linkAt(linked, "[13:59:58]")?.absoluteString == "macrec-seek:0"
-                  && linked.string.contains("Me: kickoff begins")
-                  && linkAt(MarkdownRender.render(tmd), "[14:01:12]") == nil
-                  && linkAt(piped, "[14:01:12]")?.absoluteString == "macrec-seek:72"
-                  && piped.string.contains("status | update"))
+        let linked = WebDetail.renderBody(tmd, transcriptStart: 50400)
+        let piped = WebDetail.renderBody("[14:01:12] Me: status | update\n|---|---|", transcriptStart: 50400)
+        check("webdetail: transcript stamps become macrec-seek links only with a start clock",
+              linked.contains("href=\"macrec-seek:72\"")
+                  && linked.contains("href=\"macrec-seek:0\"")     // a pre-start stamp clamps to 0
+                  && linked.contains("kickoff begins")
+                  && !WebDetail.renderBody(tmd).contains("macrec-seek")
+                  && piped.contains("href=\"macrec-seek:72\"") && piped.contains("status | update")
+                  && !piped.contains("<table>"))
     }
     // Export conversions — realistic-shaped fixture lines, invented content only.
     do {

@@ -200,12 +200,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         applyHeaderActions()
         if let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
             let text = String(decoding: data.prefix(2_000_000), as: UTF8.self)
-            textView.textStorage?.setAttributedString(MarkdownRender.render(text, baseURL: url, transcriptStart: nil))
-            textView.scrollToBeginningOfDocument(nil)
+            detailWeb.show(markdown: text, baseURL: url)
         } else {
             setPlainDoc("(could not read \(url.path))")
         }
-        applyDocSurface()   // a standalone render is always the text surface — never a stale summary
+        applyDocSurface()
     }
 
     /// Re-scan sources. Called on open, on focus, and when the engine saves a transcript — the
@@ -930,21 +929,12 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             let capped = data.prefix(2_000_000)
             let text = String(decoding: capped, as: UTF8.self)
                 + (data.count > capped.count ? "\n\n… (truncated view — Open shows the full file)" : "")
-            if docSurfaceIsWeb(for: e) {
-                // Seek links only on the TRANSCRIPT view of a row that has audio — the same
-                // condition as the text path, feeding the same shared offset math.
-                let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
-                let start = (showingTranscript && e.audioURL != nil) ? libraryStartSeconds(e.time) : nil
-                detailWeb.show(markdown: text, transcriptStart: start, baseURL: url)
-            } else {
-                // Seek links only on the TRANSCRIPT view of a row that has audio: the line stamps and
-                // the stem's start minute are both wall-clock, so their difference is the play offset.
-                let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
-                let start = (e.kind == .transcript && showingTranscript && e.audioURL != nil)
-                    ? libraryStartSeconds(e.time) : nil
-                textView.textStorage?.setAttributedString(
-                    MarkdownRender.render(text, baseURL: url, transcriptStart: start))
-            }
+            // Seek links only on the TRANSCRIPT view of a row that has audio: the line stamps and
+            // the stem's start minute are both wall-clock, so their difference is the play offset.
+            let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
+            let start = (e.kind == .transcript && showingTranscript && e.audioURL != nil)
+                ? libraryStartSeconds(e.time) : nil
+            detailWeb.show(markdown: text, transcriptStart: start, baseURL: url)
         } else {
             setPlainDoc("(could not read \(url.path))")
         }
@@ -952,7 +942,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         textView.scrollToBeginningOfDocument(nil)
     }
 
-    /// The web surface owns a transcript entry's documents (pure decision, selftested).
+    /// The web surface owns every DOCUMENT (pure decision, selftested).
     private func docSurfaceIsWeb(for e: LibraryEntry) -> Bool {
         libraryDocIsWebSurface(kind: e.kind)
     }
@@ -960,7 +950,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// ONE visibility decision for the two document surfaces — every path that swaps sections or
     /// documents funnels here, so the surfaces can never both show (or both hide) by drift.
     private func applyDocSurface() {
-        let web = section == .library && selected.map { docSurfaceIsWeb(for: $0) } == true
+        let web = section == .library
+            && (selected.map { docSurfaceIsWeb(for: $0) } == true || standaloneURL != nil)
         detailWeb.isHidden = !web
         paneSeparator.isHidden = headBar.isHidden   // the seam belongs to the document chrome
         textView.enclosingScrollView?.isHidden = section != .library || web
@@ -1813,6 +1804,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// Which surface is showing — the selftest asserts the WIRING, not just the pure decision.
     var docSurfaceIsWebForTest: Bool { !detailWeb.isHidden }
 
+    /// The HTML last handed to the document surface — what a re-render actually produced.
+    var docHTMLForTest: String { detailWeb.lastHTML }
+
     /// Is the chrome→document seam drawn right now? (It must appear WITH the header strip.)
     var paneSeamVisibleForTest: Bool { !paneSeparator.isHidden }
 
@@ -1831,12 +1825,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             .contains { ($0 as? NSBox)?.boxType == .separator } == true
     }
 
-    /// Reads the TEXT surface only. Returns "" while the web surface is active so a test can
-    /// never "verify" summary content by reading the hidden text view (review: hole #4).
-    var docTextForTest: String {
-        if section == .library, let sel = selected, docSurfaceIsWeb(for: sel) { return "" }
-        return textView.string
-    }
+    /// Reads the TEXT surface, which after W3 holds only PLAIN messages (audio-only, unreadable
+    /// file, empty state) — "" whenever a document is showing, so a test can never "verify"
+    /// document content by reading the hidden text view.
+    var docTextForTest: String { docSurfaceIsWebForTest ? "" : textView.string }
     var clockTextForTest: String { clockLabel.stringValue }
     var seekMaxForTest: Double { seekSlider.maxValue }
     // Increment-2 hooks: header actions + seek links, driven like a user but without panels/audio.

@@ -219,6 +219,11 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
         NSApp.appearance = NSAppearance(named: name)
         let main = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode))
         LibraryWindow.shared.setScopeForTest(1)
+        // Select the digest so the Daily shot shows a DIGEST DOCUMENT — the scope filter clears the
+        // selection, and until W3 put digests on the web surface no shot had ever rendered one.
+        if let digest = sortedFixture.flatMap(\.entries).first(where: { $0.kind == .digest }) {
+            LibraryWindow.shared.selectForTest(digest)
+        }
         let daily = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("daily"))
         LibraryWindow.shared.setScopeForTest(0)
         // The Daily scope filtered the selected transcript out and CLEARED the selection — restore
@@ -386,9 +391,10 @@ func runIconSnapshotSubcommand(_ args: [String]) -> Never {
     exit(wrote == 0 ? 1 : 0)
 }
 
-/// webview-spike <dir> — W0 (DESIGN-webview-ui.md): render the snapshot fixture BOTH ways at the
-/// same size and both appearances — the shipping NSTextView/MarkdownRender path vs the spike's
-/// WKWebView/HTML path — and prove an offscreen webview snapshot is real (snapshotIsBlank gates).
+/// webview-spike <dir> — renders the document surface offscreen at three widths in both
+/// appearances, plus a long mixed-language stress document, and proves the capture is real
+/// (snapshotIsBlank gates every shot). The W0 side-by-side against the retired NSTextView
+/// renderer is gone with it; this is now the page's own design harness.
 @MainActor
 func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
     let dir = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/macrec-webview-spike")
@@ -411,34 +417,7 @@ func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
         saved += 1
         print("webview-spike: \(name) ✓")
     }
-    // The OLD side: MarkdownRender → NSTextView, per-appearance window so semantic colors resolve.
-    for (mode, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-        pending += 1
-        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                         styleMask: .borderless, backing: .buffered, defer: false)
-        w.appearance = NSAppearance(named: name)
-        NSApp.appearance = NSAppearance(named: name)
-        let tv = NSTextView(frame: NSRect(origin: .zero, size: size))
-        tv.textContainerInset = NSSize(width: 44, height: 40)
-        tv.backgroundColor = .textBackgroundColor
-        tv.textStorage?.setAttributedString(
-            MarkdownRender.render(SnapshotFixture.md, baseURL: nil, transcriptStart: nil))
-        w.contentView = tv
-        w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-        w.orderFrontRegardless()
-        if let lm = tv.layoutManager, let tc = tv.textContainer { lm.ensureLayout(for: tc) }
-        if let rep = tv.bitmapImageRepForCachingDisplay(in: tv.bounds) {
-            tv.cacheDisplay(in: tv.bounds, to: rep)
-            let img = NSImage(size: size)
-            img.addRepresentation(rep)
-            save(img, "old-\(mode).png")
-        } else {
-            save(nil, "old-\(mode).png")
-        }
-        w.orderOut(nil)
-    }
-    // The NEW side: the same markdown through WebDetail, snapshotted offscreen — the risk under
-    // test. THREE widths per appearance: a single size hid real breakage on the month grid once.
+    // THREE widths per appearance: a single size hid real breakage on the month grid once.
     let html = WebDetail.page(SnapshotFixture.md)
     try? html.write(to: dir.appendingPathComponent("detail.html"), atomically: true, encoding: .utf8)
     var renderers: [WebSpikeRenderer] = []   // keep them alive until their callbacks fire
