@@ -99,6 +99,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     private var listScroll: NSScrollView!   // the day/entry outline — swapped with monthView in the left pane
     private let textView = NSTextView()
     private let detailWeb = DetailWebView()
+    private let paneSeparator = NSBox()
     private let headerLabel = NSTextField(labelWithString: "")
     private let docPicker = MonoSegmented(labels: ["Summary", "Transcript"])   // was default-styled → accent-blue
     private let openBtn = NSButton(title: "Open", target: nil, action: nil)
@@ -407,13 +408,13 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         headBar = head
         head.orientation = .horizontal
         head.spacing = 8
-        head.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 6, right: 10)
+        head.edgeInsets = NSEdgeInsets(top: 8, left: 36, bottom: 6, right: 10)
         headerLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         summaryBar = NSStackView(views: [copyBtn, rerunBtn, exportBtn, rerunSpinner, rerunStatus, NSView()])
         summaryBar.orientation = .horizontal
         summaryBar.spacing = 8
-        summaryBar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 6, right: 10)
+        summaryBar.edgeInsets = NSEdgeInsets(top: 0, left: 36, bottom: 6, right: 10)
 
         textView.isEditable = false
         // Mono links: NSTextView paints .link runs with its own attributes (default accent blue),
@@ -435,6 +436,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         rightScroll.documentView = textView
         rightScroll.hasVerticalScroller = true
         detailWeb.isHidden = true   // applyDocSurface() owns both surfaces' visibility
+        // Web app-events reuse the SAME handler the text view's clicks go through — one decision.
+        detailWeb.onAppLink = { [weak self] url in
+            guard let self else { return }
+            _ = self.textView(self.textView, clickedOnLink: url, at: 0)
+        }
 
         // Audio player bar — between the header and the document.
         playBtn.target = self
@@ -452,7 +458,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         playerBar = NSStackView(views: [playBtn, seekSlider, clockLabel])
         playerBar.orientation = .horizontal
         playerBar.spacing = 8
-        playerBar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 6, right: 10)
+        playerBar.edgeInsets = NSEdgeInsets(top: 0, left: 36, bottom: 6, right: 10)
+        // Appearance-independent height: the row's intrinsic metrics differ light vs dark
+        // (measured ~2x), which drifted the doc pane's top edge and clipped its last line.
+        playerBar.heightAnchor.constraint(equalToConstant: 34).isActive = true
         seekSlider.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         // Live pane: a read-only mirror of the overlay's stream, same typography, plus the hint.
@@ -484,7 +493,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         statusPane.spacing = 2
         statusPane.edgeInsets = NSEdgeInsets(top: 34, left: 16, bottom: 12, right: 16)
 
-        let right = NSStackView(views: [head, summaryBar, playerBar, rightScroll, detailWeb, livePane, statusPane])
+        // The chrome→document seam is a DRAWN boundary (system separator, adapts to dark and
+        // Increase Contrast) — measured, the color abut alone was 1.0008:1 in dark: invisible.
+        paneSeparator.boxType = .separator
+        let right = NSStackView(views: [head, summaryBar, playerBar, paneSeparator, rightScroll, detailWeb, livePane, statusPane])
         right.orientation = .vertical
         right.spacing = 0
         right.distribution = .fill
@@ -919,7 +931,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             let text = String(decoding: capped, as: UTF8.self)
                 + (data.count > capped.count ? "\n\n… (truncated view — Open shows the full file)" : "")
             if docSurfaceIsWeb(for: e) {
-                detailWeb.show(markdown: text)   // the Summary reading view (W1)
+                // Seek links only on the TRANSCRIPT view of a row that has audio — the same
+                // condition as the text path, feeding the same shared offset math.
+                let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
+                let start = (showingTranscript && e.audioURL != nil) ? libraryStartSeconds(e.time) : nil
+                detailWeb.show(markdown: text, transcriptStart: start, baseURL: url)
             } else {
                 // Seek links only on the TRANSCRIPT view of a row that has audio: the line stamps and
                 // the stem's start minute are both wall-clock, so their difference is the play offset.
@@ -936,10 +952,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         textView.scrollToBeginningOfDocument(nil)
     }
 
-    /// The web surface shows exactly the Summary reading view (pure decision, selftested).
+    /// The web surface owns a transcript entry's documents (pure decision, selftested).
     private func docSurfaceIsWeb(for e: LibraryEntry) -> Bool {
-        libraryDocIsWebSurface(pickerHidden: docPicker.isHidden, segment: docPicker.selectedSegment,
-                               showingSummaryFile: e.summaryURL != nil)
+        libraryDocIsWebSurface(kind: e.kind)
     }
 
     /// ONE visibility decision for the two document surfaces — every path that swaps sections or
@@ -947,6 +962,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     private func applyDocSurface() {
         let web = section == .library && selected.map { docSurfaceIsWeb(for: $0) } == true
         detailWeb.isHidden = !web
+        paneSeparator.isHidden = headBar.isHidden   // the seam belongs to the document chrome
         textView.enclosingScrollView?.isHidden = section != .library || web
     }
 
@@ -1292,6 +1308,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     }
 
     /// The raw text of the doc currently shown (summary or transcript) — what Copy puts on the clipboard.
+    var copyDocTextForTest: String? { copyDocText() }
+
     private func copyDocText() -> String? {
         guard let url = currentDocURL() else { return nil }
         return try? String(contentsOf: url, encoding: .utf8)
@@ -1589,6 +1607,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     func loadFixtureForTest(_ days: [LibraryDay]) {
         fixtureDays = days
         if window == nil { build() }
+        // Tests must never write the user's window geometry (the a1d3705 rule), and the web
+        // surface only paints in an ORDERED window — so detach autosave and park it offscreen.
+        window?.setFrameAutosaveName("")
+        window?.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window?.orderFrontRegardless()
         refresh()
         // Select the richest fixture row (summary + audio) so the picker AND the player bar are
         // laid out — the layout guard and the snapshot must see every control that can exist.
@@ -1646,7 +1669,23 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     // Selection-driven state, readable by selftests: drive rows like a user, assert the derivation
     // (player bar visibility, lazy load, resets) without audible playback.
-    func selectForTest(_ e: LibraryEntry?) { showEntry(e) }
+    /// Selects the OUTLINE row too — the snapshot must show the quiet-gray selection next to the
+    /// pane, or every review PNG is blind to the selection treatment (in-window critique).
+    func selectForTest(_ e: LibraryEntry?) {
+        showEntry(e)
+        if let e, let row = rowForEntry(e) {
+            outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+    }
+
+    private func rowForEntry(_ e: LibraryEntry) -> Int? {
+        let n = outline.numberOfRows
+        for r in 0..<n {
+            guard let row = outline.item(atRow: r) as? LibraryEntry else { continue }
+            if row.url == e.url, row.kind == e.kind { return r }
+        }
+        return nil
+    }
     func refreshForTest() { refresh() }   // exercises the real refresh path (empty-pane hint repaint)
     /// Type into the REAL search field and fire its wired target-action (filterChanged) — so the test
     /// breaks if the field's action wiring breaks, not just if applyFilter changes.
@@ -1774,6 +1813,24 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// Which surface is showing — the selftest asserts the WIRING, not just the pure decision.
     var docSurfaceIsWebForTest: Bool { !detailWeb.isHidden }
 
+    /// Is the chrome→document seam drawn right now? (It must appear WITH the header strip.)
+    var paneSeamVisibleForTest: Bool { !paneSeparator.isHidden }
+
+    /// Fires the app-link callback the window installed on the webview — the seam a real click
+    /// crosses, so the bridge test proves the WIRING and not just the shared handler.
+    func fireAppLinkForTest(_ url: URL) { detailWeb.onAppLink?(url) }
+
+    /// The in-window integration contract (critique round): fixed player-bar height, the shared
+    /// 36pt content column, and a DRAWN chrome→document seam. Pinned so refactors can't silently
+    /// drop what the pixel critics fixed.
+    var paneLayoutContractForTest: Bool {
+        playerBar.constraints.contains { $0.firstAttribute == .height && $0.constant == 34 }
+            && headBar.edgeInsets.left == 36 && summaryBar.edgeInsets.left == 36
+            && playerBar.edgeInsets.left == 36
+            && (playerBar.superview as? NSStackView)?.arrangedSubviews
+            .contains { ($0 as? NSBox)?.boxType == .separator } == true
+    }
+
     /// Reads the TEXT surface only. Returns "" while the web surface is active so a test can
     /// never "verify" summary content by reading the hidden text view (review: hole #4).
     var docTextForTest: String {
@@ -1872,6 +1929,29 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// UI TEST KIT (see `macrec library-snapshot`): render the fixture-filled window to a PNG.
     /// Taller than the layout guard's 860×540 on purpose: the fixture document's transcript section
     /// (the seek-link stamps) sits at the bottom, and the eyeball check must actually see it.
+    /// The web pane's pixels, via WebKit (harness-only: pumps the loop until the load + capture
+    /// finish, bounded). nil when the text surface is showing — the composite then draws nothing.
+    private func captureWebSurfaceForSnapshot() -> NSImage? {
+        guard !detailWeb.isHidden, detailWeb.frame.width > 1 else { return nil }
+        let loadDeadline = Date().addingTimeInterval(3)
+        while !detailWeb.isLoaded, Date() < loadDeadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        guard detailWeb.isLoaded else { elog("snapshot: web pane never finished loading"); return nil }
+        var out: NSImage?
+        var done = false
+        detailWeb.takeSnapshot(with: nil) { img, err in
+            if let err { elog("snapshot: web capture failed — \(err)") }
+            out = img
+            done = true
+        }
+        let capDeadline = Date().addingTimeInterval(3)   // a slow load must not eat the capture budget
+        while !done, Date() < capDeadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        return out
+    }
+
     func snapshot(to dir: URL, size: NSSize = NSSize(width: 860, height: 960)) -> [URL] {
         guard let win = window, let content = win.contentView else { return [] }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1880,6 +1960,13 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         RunLoop.current.run(until: Date().addingTimeInterval(0.08))
         let bounds = content.bounds
         guard bounds.width > 1, bounds.height > 1 else { return [] }
+        let webImg = captureWebSurfaceForSnapshot()   // BEFORE lockFocus — it pumps the loop
+        // A visible web pane with NO capture — or a BLANK one — must FAIL the shot: the native
+        // chrome's brightness would sail past snapshotIsBlank and a hole would pass as valid.
+        if !detailWeb.isHidden, detailWeb.frame.width > 1 {
+            guard let webImg, let t = webImg.tiffRepresentation, let r = NSBitmapImageRep(data: t),
+                  !snapshotIsBlank(r) else { return [] }
+        }
         let img = NSImage(size: bounds.size)
         img.lockFocus()
         win.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1887,6 +1974,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             NSRect(origin: .zero, size: bounds.size).fill()
             if let ctx = NSGraphicsContext.current {
                 content.displayIgnoringOpacity(bounds, in: ctx)
+            }
+            // displayIgnoringOpacity cannot paint an out-of-process WKWebView — paste WebKit's own
+            // capture into the pane's rect so the shot shows what the user sees, not a hole.
+            if let webImg {
+                webImg.draw(in: content.convert(detailWeb.bounds, from: detailWeb))
             }
         }
         img.unlockFocus()

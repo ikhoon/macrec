@@ -12,14 +12,18 @@ import WebKit
 enum WebNavDecision: Equatable {
     case allowLocal      // file: inside the bundle or the user's data folders
     case openExternally  // hand to NSWorkspace (default browser / mail / obsidian)
+    case appEvent        // macrec-seek:/macrec-check:// — routed back into the app
     case deny
 }
 
 func webNavigationDecision(scheme: String?, fileInAllowedRoot: Bool) -> WebNavDecision {
     switch scheme?.lowercased() {
-    case "file": return fileInAllowedRoot ? .allowLocal : .deny
+    // In an allowed root the webview may load it in place; a DOCUMENT's own file link (no base to
+    // navigate to) hands off to the system — the text view's behavior, and never a dead anchor.
+    case "file": return fileInAllowedRoot ? .allowLocal : .openExternally
     case "about": return .allowLocal            // loadHTMLString's initial about:blank
     case "http", "https", "mailto", "obsidian": return .openExternally
+    case "macrec-seek", "macrec-check": return .appEvent   // the renderer minted it; the app consumes it
     default: return .deny
     }
 }
@@ -34,7 +38,7 @@ enum WebDetail {
       --accent: #85601F; --rule: rgba(60, 50, 30, 0.24); --card: rgba(60, 50, 30, 0.10);
     }
     @media (prefers-color-scheme: dark) {
-      :root { --paper: #201E1B; --ink: #E9E4DB; --muted: #A79E90; --faint: #7D7568;
+      :root { --paper: #24221D; --ink: #E9E4DB; --muted: #A79E90; --faint: #7D7568;
               --accent: #D2A055; --rule: rgba(233, 228, 219, 0.20); --card: rgba(233, 228, 219, 0.09); }
     }
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -42,7 +46,7 @@ enum WebDetail {
     body {
       font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
       color: var(--ink); max-width: 42.5em; margin-inline: auto;
-      padding: 40px clamp(20px, 7.5vw, 48px) 64px;
+      padding: 40px 36px 64px;
       -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
       word-break: keep-all;   /* Korean wraps at 어절 boundaries, never mid-word */
     }
@@ -84,21 +88,24 @@ enum WebDetail {
     td { border-bottom: 1px solid var(--rule); padding: 0.42em 1.4em 0.42em 0; font-size: 0.92em; }
     ul.tasks { list-style: none; padding-left: 0.2em; }
     ul.tasks li { padding-left: 1.55em; position: relative; }
-    ul.tasks li::before {
-      content: ""; position: absolute; left: 0; top: 0.28em; width: 1em; height: 1em;
-      border: 1.5px solid var(--faint); border-radius: 4px;
+    ul.tasks a.box {
+      position: absolute; left: 0; top: 0.28em; width: 1em; height: 1em;
+      border: 1.5px solid var(--faint); border-radius: 4px; text-decoration: none;
     }
     ul.tasks li.done { color: var(--muted); text-decoration: line-through;
                        text-decoration-color: var(--faint); text-decoration-thickness: 1px; }
-    ul.tasks li.done::before {
+    ul.tasks li.done a.box {
       background: var(--accent); border-color: var(--accent);
+    }
+    ul.tasks li.done a.box::after {
       content: "✓"; color: var(--paper); font-size: 0.72em; line-height: 1.5;
-      text-align: center;
+      display: block; text-align: center;
     }
     .say { display: grid; grid-template-columns: max-content max-content 1fr; column-gap: 0.7em;
            align-items: baseline; margin-bottom: 0.35em; }
     .stamp { font: 0.84em ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted);
              font-variant-numeric: tabular-nums; white-space: nowrap; }
+    a.stamp { text-decoration: none; cursor: pointer; }
     .who { font-weight: 600; min-width: 3.2em; }
     .say .text { min-width: 0; }
     em { font-style: normal; text-decoration: underline dotted var(--accent);
@@ -108,7 +115,7 @@ enum WebDetail {
     /// The spike's markdown → HTML body. Escapes source HTML first (pasted content can never
     /// inject markup or reference a remote resource — the §2 contract), then renders the subset
     /// the snapshot fixture exercises.
-    static func renderBody(_ md: String) -> String {
+    static func renderBody(_ md: String, transcriptStart: Int? = nil, baseURL: URL? = nil) -> String {
         // Same cap as MarkdownRender: a megabyte file renders as escaped plain text, never styled.
         guard md.count <= MarkdownRender.renderCap else { return "<pre>" + esc(md) + "</pre>" }
         var out: [String] = []
@@ -148,7 +155,7 @@ enum WebDetail {
             if let h = headingLevel(line) {
                 closeLists()
                 if h >= 2 { sawSection = true }
-                out.append("<h\(h)>" + inline(String(line.dropFirst(h + 1))) + "</h\(h)>")
+                out.append("<h\(h)>" + inline(String(line.dropFirst(h + 1)), baseURL: baseURL) + "</h\(h)>")
                 continue
             }
             if line.hasPrefix("> ") || line == ">" {
@@ -156,24 +163,34 @@ enum WebDetail {
                 // Before the first section, a quote is the summarizer's own preamble — a callout
                 // chip, not "someone being quoted" (design round 1: semantic false cognate).
                 let cls = sawSection ? "" : " class=\"note\""
-                out.append("<blockquote\(cls)>" + inline(String(line.dropFirst(line == ">" ? 1 : 2))) + "</blockquote>")
+                out.append("<blockquote\(cls)>" + inline(String(line.dropFirst(line == ">" ? 1 : 2)), baseURL: baseURL) + "</blockquote>")
                 continue
             }
             // Transcript stamp line: "[HH:MM:SS] Speaker: text" — stamp/speaker/text columns.
             // The SAME parser as MarkdownRender/the seek path judges validity: [99:99:99] is prose.
-            if transcriptLineStamp(line) != nil,
-               let r = line.range(of: #"^\[\d{2}:\d{2}:\d{2}\]"#, options: .regularExpression) {
+            if let parsed = transcriptLineStamp(line) {
                 closeLists()
-                let stamp = String(line[r])
-                var rest = String(line[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                let stampText = String(line.prefix(parsed.length))
+                // Same mint as the NSTextView path: offset from the SHARED pure functions, so a
+                // clicked stamp seeks identically on either surface. No audio start → plain text.
+                let stamp: String
+                if let start = transcriptStart,
+                   let link = macrecSeekLink(offsetSeconds: transcriptSeekOffset(
+                       lineSeconds: parsed.clockSeconds, startSeconds: start)) {
+                    stamp = "<a class=\"stamp\" href=\"\(link.absoluteString)\" title=\"Play from here\">"
+                        + esc(stampText) + "</a>"
+                } else {
+                    stamp = "<span class=\"stamp\">" + esc(stampText) + "</span>"
+                }
+                var rest = String(line.dropFirst(parsed.length)).trimmingCharacters(in: .whitespaces)
                 var who = ""
                 if let w = rest.range(of: #"^\S{1,12}:"#, options: .regularExpression) {
                     who = String(rest[w].dropLast())
                     rest = String(rest[w.upperBound...]).trimmingCharacters(in: .whitespaces)
                 }
-                out.append("<div class=\"say\"><span class=\"stamp\">" + esc(stamp) + "</span>"
-                    + "<span class=\"who\">" + inline(who) + "</span>"
-                    + "<span class=\"text\">" + inline(rest) + "</span></div>")
+                out.append("<div class=\"say\">" + stamp
+                    + "<span class=\"who\">" + inline(who, baseURL: baseURL) + "</span>"
+                    + "<span class=\"text\">" + inline(rest, baseURL: baseURL) + "</span></div>")
                 continue
             }
             // Pipe table: a |-row becomes one only when the NEXT line is a separator with a MATCHING
@@ -184,7 +201,7 @@ enum WebDetail {
                cells(lines[i].trimmingCharacters(in: .whitespaces)).count == cells(line).count {
                 closeLists()
                 let width = cells(line).count
-                var html = "<table><tr>" + cells(line).map { "<th>\(inline($0))</th>" }.joined() + "</tr>"
+                var html = "<table><tr>" + cells(line).map { "<th>\(inline($0, baseURL: baseURL))</th>" }.joined() + "</tr>"
                 i += 1   // skip separator
                 while i < lines.count {
                     let t = lines[i].trimmingCharacters(in: .whitespaces)
@@ -192,7 +209,7 @@ enum WebDetail {
                     var row = cells(t)
                     row = row.count < width ? row + Array(repeating: "", count: width - row.count)
                         : Array(row.prefix(width))
-                    html += "<tr>" + row.map { "<td>\(inline($0))</td>" }.joined() + "</tr>"
+                    html += "<tr>" + row.map { "<td>\(inline($0, baseURL: baseURL))</td>" }.joined() + "</tr>"
                     i += 1
                 }
                 out.append(html + "</table>")
@@ -204,14 +221,17 @@ enum WebDetail {
                 if !sawSection, listStack.isEmpty, !item.ordered, item.level == 0,
                    taskBox(item.text) == nil, let pairs = metaRun(startingAt: i - 1, lines: lines) {
                     out.append("<dl class=\"meta\">" + pairs.map {
-                        "<div><dt>\(inline($0.0))</dt><dd>\(metaValue($0.1))</dd></div>"
+                        "<div><dt>\(inline($0.0, baseURL: baseURL))</dt><dd>\(metaValue($0.1, baseURL: baseURL))</dd></div>"
                     }.joined() + "</dl>")
                     i = i - 1 + pairs.count
                     continue
                 }
                 if let box = taskBox(item.text) {
                     if listStack.last != "tasks" { closeLists(); openList("ul", cls: "tasks") }
-                    out.append("<li class=\"\(box.checked ? "done" : "open")\">" + inline(box.text) + "</li>")
+                    let srcLine = i - 1   // the toggler edits THIS source line (checkboxLineIndex)
+                    out.append("<li class=\"\(box.checked ? "done" : "open")\">"
+                        + "<a class=\"box\" href=\"macrec-check://\(srcLine)\" aria-label=\"toggle\"></a>"
+                        + inline(box.text, baseURL: baseURL) + "</li>")
                     continue
                 }
                 let want = item.level + 1
@@ -221,7 +241,7 @@ enum WebDetail {
                 // without this, "1. numbered" lands as a <li> inside the previous <ul>.
                 if listStack.count == want, listStack.last != desired { closeLists(to: want - 1) }
                 while listStack.count < want { openList(desired) }
-                out.append("<li>" + inline(item.text) + "</li>")
+                out.append("<li>" + inline(item.text, baseURL: baseURL) + "</li>")
                 continue
             }
             closeLists()
@@ -231,13 +251,24 @@ enum WebDetail {
         return out.joined(separator: "\n")
     }
 
-    static func page(_ md: String) -> String {
+    static func page(_ md: String, transcriptStart: Int? = nil, baseURL: URL? = nil) -> String {
         // CSP: no network, ever (§2). Inline style is the spike's own; everything else is denied.
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
-            + "<style>\(css)</style>\n" + renderBody(md)
+            + "<style>\(css)</style>\n" + renderBody(md, transcriptStart: transcriptStart, baseURL: baseURL)
     }
 
     // MARK: parsing helpers (spike-scoped; W1 ports MarkdownRender's full contract + fixtures)
+
+    /// Reverses esc() — the inline regexes run over ESCAPED text, so a captured URL must come back
+    /// to its real characters before URL parsing (or "&amp;" lands in the link and a crafted quote
+    /// sneaks past as a legal URL character). "&amp;" last, or the others un-escape twice.
+    private static func unesc(_ s: String) -> String {
+        s.replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
 
     private static func esc(_ s: String) -> String {
         // Quotes included: link/image destinations land inside href="…" attributes, and an
@@ -285,8 +316,8 @@ enum WebDetail {
 
     /// Meta values are art-directed like their labels: a bare URL keeps its link but shows
     /// "example.com/page", not the scheme (design round 2 — the last untouched string).
-    static func metaValue(_ s: String) -> String {
-        let html = inline(s)
+    static func metaValue(_ s: String, baseURL: URL? = nil) -> String {
+        let html = inline(s, baseURL: baseURL)
         guard let rx = try? NSRegularExpression(pattern: "(<a href=\"[^\"]+\">)https?://") else { return html }
         let ns = html as NSString
         return rx.stringByReplacingMatches(in: html, range: NSRange(location: 0, length: ns.length),
@@ -317,18 +348,22 @@ enum WebDetail {
     }
 
     /// Inline styling on an ESCAPED line: code span, [text](url), **bold**, *italic*, bare URL.
-    static func inline(_ s: String) -> String {
+    static func inline(_ s: String, baseURL: URL? = nil) -> String {
         // MarkdownRender's guard, same constant: pathological bracket floods backtrack
         // quadratically, and no real document has a 4k-char LINE that needs styling.
         guard s.count <= MarkdownRender.inlineLineCap else { return esc(s) }
         var t = esc(s)
         t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
         t = regex(t, #"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#) { m in
-            let scheme = URL(string: m[1])?.scheme
-            // The spike renders only allowlisted-scheme links as anchors; everything else stays text.
-            switch webNavigationDecision(scheme: scheme, fileInAllowedRoot: true) {
-            case .deny: return m[0]
-            default: return "<a href=\"\(m[1])\">\(m[0])</a>"
+            // The SAME resolver the text view uses: scheme allowlist plus relative-to-the-document
+            // resolution (§4) — without it a summary's [recording](x.wav) died as plain text here
+            // while the text view opened it. Document CONTENT may still only mint OUTWARD links:
+            // app events are the renderer's own to mint, or a pasted [x](macrec-check://12) could
+            // flip the document's own lines on a click.
+            guard let url = MarkdownRender.resolveLink(unesc(m[1]), baseURL: baseURL) else { return m[0] }
+            switch webNavigationDecision(scheme: url.scheme, fileInAllowedRoot: false) {
+            case .openExternally: return "<a href=\"\(esc(url.absoluteString))\">\(m[0])</a>"
+            case .allowLocal, .appEvent, .deny: return m[0]
             }
         }
         t = regex(t, #"\*\*([^*]+)\*\*"#) { "<strong>\($0[0])</strong>" }
@@ -404,20 +439,26 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         switch webNavigationDecision(scheme: action.request.url?.scheme, fileInAllowedRoot: true) {
         case .allowLocal: decisionHandler(.allow)
-        case .openExternally, .deny: decisionHandler(.cancel)
+        case .openExternally, .appEvent, .deny: decisionHandler(.cancel)   // the spike routes nowhere
         }
     }
 }
 
 /// Which surface shows the current document — ONE decision for visibility and routing (the
-/// enablement-and-action rule): the web surface renders exactly the SUMMARY reading view.
-/// Transcript (seek links) and plain/audio messages stay on the NSTextView until W2.
-func libraryDocIsWebSurface(pickerHidden: Bool, segment: Int, showingSummaryFile: Bool) -> Bool {
-    !pickerHidden && segment == 0 && showingSummaryFile
+/// enablement-and-action rule). W2: a transcript entry's documents (summary AND transcript
+/// views) render web; digests wait for W3, audio/plain/standalone stay on the NSTextView.
+func libraryDocIsWebSurface(kind: LibraryEntry.Kind) -> Bool {
+    kind == .transcript
 }
 
 /// The Library detail's web surface (W1: Summary only).
 final class DetailWebView: WKWebView, WKNavigationDelegate {
+    /// seek/checkbox events minted by the renderer, handed back to the hosting window.
+    var onAppLink: ((URL) -> Void)?
+    /// True once the current document finished loading — the snapshot composite waits on this.
+    private(set) var isLoaded = false
+    private var current: WKNavigation?
+
     init() {
         super.init(frame: .zero, configuration: WKWebViewConfiguration())
         navigationDelegate = self
@@ -427,7 +468,20 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
 
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("nib-less") }
 
-    func show(markdown: String) { loadHTMLString(WebDetail.page(markdown), baseURL: nil) }
+    func show(markdown: String, transcriptStart: Int? = nil, baseURL: URL? = nil) {
+        isLoaded = false
+        // baseURL stays nil: the page must never resolve or fetch anything itself (§2). Document
+        // links are resolved to absolute URLs at RENDER time instead.
+        current = loadHTMLString(WebDetail.page(markdown, transcriptStart: transcriptStart,
+                                                baseURL: baseURL), baseURL: nil)
+    }
+
+    /// Only the CURRENT navigation may declare the pane loaded — a fast Summary→Transcript flip
+    /// would otherwise let the old page's didFinish green-light a snapshot of stale content.
+    func webView(_: WKWebView, didFinish nav: WKNavigation!) {
+        guard nav === current else { return }
+        isLoaded = true
+    }
 
     func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -438,6 +492,9 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
             decisionHandler(.allow)
         case .openExternally:
             if let u = action.request.url { NSWorkspace.shared.open(u) }
+            decisionHandler(.cancel)
+        case .appEvent:
+            if let u = action.request.url { onAppLink?(u) }
             decisionHandler(.cancel)
         case .deny:
             decisionHandler(.cancel)

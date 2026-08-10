@@ -65,17 +65,45 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     check("library: tray row opens the Library ON the summary AND the digest (in-app, not Finder)",
           LibraryWindow.shared.showSelectingForTest(wSum) == wSum      // transcript → its Summary
               && LibraryWindow.shared.showSelectingForTest(wDig) == wDig)   // digest → its own file (picker hidden)
-    // W1 WIRING, not just the pure decision: opening ON the summary must land the WEB surface;
-    // flipping to Transcript must swap back to the text scroll (a routed-but-never-shown webview
-    // would pass every pure check and ship a blank pane).
+    // W2 WIRING, not just the pure decision: a transcript entry's BOTH document views land the
+    // WEB surface; a digest lands the text surface (a routed-but-never-shown webview would pass
+    // every pure check and ship a blank pane).
     _ = LibraryWindow.shared.showSelectingForTest(wSum)
     let webOnSummary = LibraryWindow.shared.docSurfaceIsWebForTest
     LibraryWindow.shared.pickDocForTest(1)
-    let textOnTranscript = !LibraryWindow.shared.docSurfaceIsWebForTest
-    LibraryWindow.shared.pickDocForTest(0)
-    let webAgain = LibraryWindow.shared.docSurfaceIsWebForTest
-    check("webdetail: Summary shows the WEB surface, Transcript swaps back (wiring)",
-          webOnSummary && textOnTranscript && webAgain)
+    let webOnTranscript = LibraryWindow.shared.docSurfaceIsWebForTest
+    _ = LibraryWindow.shared.showSelectingForTest(wDig)
+    let textOnDigest = !LibraryWindow.shared.docSurfaceIsWebForTest
+    check("webdetail: transcript views take the WEB surface, a digest stays native (wiring)",
+          webOnSummary && webOnTranscript && textOnDigest)
+    // W2 BRIDGE scenario: a checkbox click arriving from the WEB surface routes through the ONE
+    // shared handler, flips the SOURCE file, and the pane stays web after the re-render. The seek
+    // arm is covered for ROUTING (no audio → handled quietly); audible seek is install-QA.
+    let bridgeFile = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("macrec-bridge-\(UUID().uuidString).md")
+    try? "# t\n\n- [ ] track me\n".write(to: bridgeFile, atomically: true, encoding: .utf8)
+    LibraryWindow.shared.loadFixtureForTest([LibraryDay(day: "2026-03-02", entries: [
+        LibraryEntry(day: "2026-03-02", time: "14:00", title: "bridge", kind: .transcript,
+                     url: bridgeFile, summaryURL: nil, audioURL: nil),
+    ])])
+    _ = LibraryWindow.shared.showSelectingForTest(bridgeFile)
+    let bridgeWeb = LibraryWindow.shared.docSurfaceIsWebForTest
+    LibraryWindow.shared.fireAppLinkForTest(URL(string: "macrec-check://2")!)
+    let bridgeFlipped = (try? String(contentsOf: bridgeFile, encoding: .utf8))?.contains("- [x] track me") == true
+    let seekRouted = LibraryWindow.shared.textView(NSTextView(), clickedOnLink: URL(string: "macrec-seek:5")!, at: 0)
+    let copyParity = LibraryWindow.shared.copyDocTextForTest == (try? String(contentsOf: bridgeFile, encoding: .utf8))
+    check("webdetail: the web bridge flips the source checkbox; seek routes; Copy reads the file",
+          bridgeWeb && bridgeFlipped && seekRouted && copyParity
+              && LibraryWindow.shared.docSurfaceIsWebForTest)   // still web after the re-render
+    // The seam is chrome, not decoration: it must appear WITH the header strip on selection and
+    // leave with it — selecting out of an empty Library used to leave it behind (review).
+    LibraryWindow.shared.selectForTest(nil)
+    let seamHiddenEmpty = !LibraryWindow.shared.paneSeamVisibleForTest
+    _ = LibraryWindow.shared.showSelectingForTest(bridgeFile)
+    check("library: the chrome→document seam follows the header strip (empty → selected → empty)",
+          seamHiddenEmpty && LibraryWindow.shared.paneSeamVisibleForTest)
+    try? FileManager.default.removeItem(at: bridgeFile)
+    LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())   // restore the rich default
     // A target on disk but NOT indexed (orphaned summary / custom-named digest) renders IN-APP directly
     // — never a dead click, never Finder (review P1). An absent file → nil.
     let orphan = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -520,12 +548,42 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("a | b\n|---|---|\nc | d | e").contains(">e<")   // ragged truncates
                   && WebDetail.renderBody("[w](https://e/Rust_(lang))").contains("href=\"https://e/Rust_(lang)\"")
                   && !WebDetail.renderBody("[99:99:99] Me: x").contains("class=\"stamp\""))  // shared stamp parser bounds
+        // W2: the web transcript mints the SAME seek links as the text view (shared offset math),
+        // checkbox anchors carry the SOURCE line the toggler edits, and the app schemes route
+        // back into the app — never to the system. No audio start → a stamp stays plain.
+        check("webdetail: seek mints via shared math, checkbox anchors carry source lines",
+              WebDetail.renderBody("[14:01:12] Me: hi", transcriptStart: 50400).contains("href=\"macrec-seek:72\"")
+                  && !WebDetail.renderBody("[14:01:12] Me: hi").contains("macrec-seek")
+                  && WebDetail.renderBody("- [ ] a\n- [x] b").contains("macrec-check://0")
+                  && WebDetail.renderBody("- [ ] a\n- [x] b").contains("macrec-check://1")
+                  && webNavigationDecision(scheme: "macrec-seek", fileInAllowedRoot: false) == .appEvent
+                  && webNavigationDecision(scheme: "macrec-check", fileInAllowedRoot: false) == .appEvent
+                  // Document CONTENT can never mint app events — a pasted link stays plain text.
+                  && !WebDetail.renderBody("[x](macrec-check://12)").contains("<a href=\"macrec-check")
+                  && !WebDetail.renderBody("[s](macrec-seek:9)").contains("<a href=\"macrec-seek")
+                  && LibraryWindow.shared.paneLayoutContractForTest)
+    // §4 link contract, on the SHARED resolver: a relative link resolves against the document (a
+    // summary's [recording](x.wav) was dying as plain text here while the text view opened it), a
+    // file link hands off to the system rather than rendering a dead anchor, junk stays text.
+    let docBase = URL(fileURLWithPath: "/t/2026-03/doc.md")
+    check("webdetail: links resolve against the document, file hands off, junk stays plain",
+          WebDetail.renderBody("- [recording](../a/x.wav)\n- b: c", baseURL: docBase)
+              .contains("href=\"file:///t/a/x.wav\"")
+              && !WebDetail.renderBody("[a](../a/x.wav)").contains("<a ")          // no base → text
+              && !WebDetail.renderBody("[j](javascript:alert(1))", baseURL: docBase).contains("<a ")
+              && webNavigationDecision(scheme: "file", fileInAllowedRoot: false) == .openExternally
+              && webNavigationDecision(scheme: "file", fileInAllowedRoot: true) == .allowLocal)
         // W1 §2 pins: the CSP ships in every page, and a crafted link URL cannot break out of its
         // href attribute (quotes escape — the P0 the security pass caught).
-        check("webdetail: CSP meta ships and hostile link URLs stay inside their attribute",
+        check("webdetail: CSP meta ships and hostile link URLs never reach an href",
               WebDetail.page("x").contains("default-src 'none'")
+                  // A crafted quote can't break out of the href: URL parsing percent-encodes it
+                  // (observed: https://e/%22style=%22position:fixed%22).
                   && !WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("\"style=\"")
-                  && WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("&quot;"))
+                  && WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("%22")
+                  // ...and a legitimate "&" is escaped EXACTLY once (the regex reads escaped text,
+                  // so the captured URL is un-escaped before parsing and escaped once on the way in).
+                  && WebDetail.renderBody("[q](https://e/?a=1&b=2)").contains("href=\"https://e/?a=1&amp;b=2\""))
         check("webdetail: head metadata clusters, preamble chips, speakers get their column",
               WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("<dl class=\"meta\">")
                   && WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("class=\"note\"")
@@ -533,11 +591,10 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("## S\n> quoted").contains("note")
                   && WebDetail.renderBody("[14:01:12] Me: hello").contains("<span class=\"who\">Me</span>")
                   && !WebDetail.renderBody("- just a sentence\n- another plain one").contains("<dl"))
-        check("webdetail: the Summary reading view — and only it — takes the web surface",
-              libraryDocIsWebSurface(pickerHidden: false, segment: 0, showingSummaryFile: true)
-                  && !libraryDocIsWebSurface(pickerHidden: false, segment: 1, showingSummaryFile: true)   // transcript
-                  && !libraryDocIsWebSurface(pickerHidden: true, segment: 0, showingSummaryFile: true)    // no picker (audio/standalone)
-                  && !libraryDocIsWebSurface(pickerHidden: false, segment: 0, showingSummaryFile: false)) // summary absent
+        check("webdetail: transcript documents take the web surface; digest and audio stay native (W2)",
+              libraryDocIsWebSurface(kind: .transcript)
+                  && !libraryDocIsWebSurface(kind: .digest)   // W3's turn
+                  && !libraryDocIsWebSurface(kind: .audio))   // no document — the plain message pane
         check("webdetail: caps hold — megabyte docs go plain <pre>, bracket-flood lines skip styling",
               WebDetail.renderBody(String(repeating: "x", count: MarkdownRender.renderCap + 1)).hasPrefix("<pre>")
                   && !WebDetail.inline(String(repeating: "[", count: MarkdownRender.inlineLineCap + 1)).contains("<")
