@@ -127,7 +127,7 @@ func runSettingsSnapshotSubcommand(_ args: [String]) -> Never {
 }
 
 /// The snapshot fixture document — exercises the whole markdown subset. Shared by
-/// library-snapshot and the W0 webview spike so both render the SAME content.
+/// library-snapshot and webview-spike so both render the SAME content.
 enum SnapshotFixture {
     static let md = """
 # project kickoff
@@ -219,6 +219,10 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
         NSApp.appearance = NSAppearance(named: name)
         let main = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode))
         LibraryWindow.shared.setScopeForTest(1)
+        // The scope filter clears the selection — re-select so the Daily shot shows a digest.
+        if let digest = sortedFixture.flatMap(\.entries).first(where: { $0.kind == .digest }) {
+            LibraryWindow.shared.selectForTest(digest)
+        }
         let daily = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("daily"))
         LibraryWindow.shared.setScopeForTest(0)
         // The Daily scope filtered the selected transcript out and CLEARED the selection — restore
@@ -226,7 +230,7 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
         LibraryWindow.shared.loadFixtureForTest(sortedFixture)
         LibraryWindow.shared.pickDocForTest(1)
         // The restore must leave a RENDERED detail — URL-exists alone would pass an empty pane.
-        if !LibraryWindow.shared.docSurfaceIsWebForTest { missing = true }   // transcript renders web (W2)
+        if !LibraryWindow.shared.docSurfaceIsWebForTest { missing = true }
         // The Live + Status sections, same both-modes contract (fixture data only).
         LibraryWindow.shared.switchSectionForTest(.live)
         LibraryWindow.shared.liveMirror(NSAttributedString(string: "10:00:01  Me    좋은 아침입니다.\n10:00:04  Them  회의 시작할까요?\n"))
@@ -264,9 +268,7 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
         let monthWide = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("month-wide"), size: NSSize(width: 1440, height: 760))
         let monthSmall = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("month-small"), size: NSSize(width: 720, height: 520))
         LibraryWindow.shared.setMonthModeForTest(false)
-        // The Summary WEB surface (W1): the sync window snapshot cannot paint an out-of-process
-        // WKWebView, so the surface renders through the SAME page pipeline in the offscreen
-        // harness — async, and blank-gated like every other shot.
+        // A second pass through the page pipeline, offscreen: same content, blank-gated.
         var webShot: [URL] = []
         var webPending = true
         let renderer = WebSpikeRenderer()
@@ -386,9 +388,10 @@ func runIconSnapshotSubcommand(_ args: [String]) -> Never {
     exit(wrote == 0 ? 1 : 0)
 }
 
-/// webview-spike <dir> — W0 (DESIGN-webview-ui.md): render the snapshot fixture BOTH ways at the
-/// same size and both appearances — the shipping NSTextView/MarkdownRender path vs the spike's
-/// WKWebView/HTML path — and prove an offscreen webview snapshot is real (snapshotIsBlank gates).
+/// webview-spike <dir> — renders the document surface offscreen at three widths in both
+/// appearances, plus a long mixed-language stress document, and proves the capture is real
+/// (snapshotIsBlank gates every shot). The W0 side-by-side against the retired NSTextView
+/// renderer is gone with it; this is now the page's own design harness.
 @MainActor
 func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
     let dir = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/macrec-webview-spike")
@@ -411,34 +414,7 @@ func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
         saved += 1
         print("webview-spike: \(name) ✓")
     }
-    // The OLD side: MarkdownRender → NSTextView, per-appearance window so semantic colors resolve.
-    for (mode, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-        pending += 1
-        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                         styleMask: .borderless, backing: .buffered, defer: false)
-        w.appearance = NSAppearance(named: name)
-        NSApp.appearance = NSAppearance(named: name)
-        let tv = NSTextView(frame: NSRect(origin: .zero, size: size))
-        tv.textContainerInset = NSSize(width: 44, height: 40)
-        tv.backgroundColor = .textBackgroundColor
-        tv.textStorage?.setAttributedString(
-            MarkdownRender.render(SnapshotFixture.md, baseURL: nil, transcriptStart: nil))
-        w.contentView = tv
-        w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
-        w.orderFrontRegardless()
-        if let lm = tv.layoutManager, let tc = tv.textContainer { lm.ensureLayout(for: tc) }
-        if let rep = tv.bitmapImageRepForCachingDisplay(in: tv.bounds) {
-            tv.cacheDisplay(in: tv.bounds, to: rep)
-            let img = NSImage(size: size)
-            img.addRepresentation(rep)
-            save(img, "old-\(mode).png")
-        } else {
-            save(nil, "old-\(mode).png")
-        }
-        w.orderOut(nil)
-    }
-    // The NEW side: the same markdown through WebDetail, snapshotted offscreen — the risk under
-    // test. THREE widths per appearance: a single size hid real breakage on the month grid once.
+    // THREE widths per appearance: a single size hid real breakage on the month grid once.
     let html = WebDetail.page(SnapshotFixture.md)
     try? html.write(to: dir.appendingPathComponent("detail.html"), atomically: true, encoding: .utf8)
     var renderers: [WebSpikeRenderer] = []   // keep them alive until their callbacks fire

@@ -41,7 +41,7 @@ func transcriptSeekOffset(lineSeconds: Int, startSeconds: Int) -> Double {
 // MARK: - seek links (the renderer mints them, the Library player consumes them)
 
 /// Custom scheme carrying "seconds into the recording" from a rendered stamp to the player.
-/// Deliberately NOT in MarkdownRender.resolveLink's allowlist: only the transcript renderer mints
+/// Deliberately NOT in MarkdownRules.resolveLink's allowlist: only the transcript renderer mints
 /// these, so a document's own `[text](macrec-seek:…)` link stays plain text.
 let macrecSeekScheme = "macrec-seek"
 
@@ -136,7 +136,7 @@ func transcriptToVTT(_ markdown: String, start: Int?) -> String {
 /// Markdown → readable plain text: heading hashes, blockquote bars, emphasis/code markers, link
 /// syntax and fence/table-separator lines go; the text, list markers and stamped lines stay.
 /// Fenced content survives VERBATIM (its markers are data, not markdown), and a line past
-/// MarkdownRender.inlineLineCap skips the regexes — the link alternation backtracks quadratically
+/// MarkdownRules.inlineLineCap skips the regexes — the link alternation backtracks quadratically
 /// on bracket floods (measured 13.8 s at 40k chars), same guard as the renderer's.
 func transcriptToPlainText(_ markdown: String) -> String {
     var out: [String] = []
@@ -144,11 +144,11 @@ func transcriptToPlainText(_ markdown: String) -> String {
     for raw in markdown.components(separatedBy: "\n") {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("```") { inFence.toggle(); continue }   // markers go, the content stays
-        if inFence || (raw as NSString).length > MarkdownRender.inlineLineCap {
+        if inFence || (raw as NSString).length > MarkdownRules.inlineLineCap {
             out.append(raw)
             continue
         }
-        if trimmed.contains("|"), MarkdownRender.isTableSeparator(trimmed) { continue }
+        if trimmed.contains("|"), MarkdownRules.isTableSeparator(trimmed) { continue }
         var line = raw
         for (pattern, tmpl) in [
             ("^(\\s*)#{1,6} ", "$1"),                                     // heading hashes

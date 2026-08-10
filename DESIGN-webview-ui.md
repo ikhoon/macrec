@@ -13,8 +13,8 @@ measure, card spacing, and hidden-syntax rendering land as CSS instead of `NSTex
 
 ## 1. Why — the problem, measured against today's code
 
-- The product's core surface is a **document**, and we typeset it by hand. `MarkdownRender.swift` is a 383-line
-  markdown → `NSAttributedString` engine; `LibraryWindow.swift` is ~2,400 lines of hand-rolled AppKit around it.
+- The product's core surface is a **document**, and we typeset it by hand: a 383-line markdown → `NSAttributedString`
+  engine, inside ~2,400 lines of hand-rolled AppKit.
 - Real renders (`library-snapshot`, 2026-07) show where that ceiling sits: the detail text runs at an **unbounded measure** on
   wide windows, typography reads as a generic markdown preview, and every spacing decision is a bespoke point value in Swift
   (recent commits literally tune a nav pill by 2pt and measure the window "in numbers, not eyeballs").
@@ -42,43 +42,41 @@ strongest surface. Live Captions keeps its proven `NSTextView` streaming path (a
 3. **Signing/TCC untouched.** No new entitlements; the designated requirement and the stable self-signed cert flow stay as-is.
 4. **Test subcommands stay side-effect-free** (existing rule): snapshot/selftest paths run against fixtures and a throwaway
    defaults suite, and must not persist UI state.
-5. **Earned behavior survives the medium swap.** Every guard in `MarkdownRender` exists because of a real incident and is a
-   *migration contract*, not an implementation detail (§4).
+5. **Earned behavior survives the medium swap.** Every guard the old renderer carried exists because of a real incident and
+   is a *contract*, not an implementation detail (§4). What survives it lives in `MarkdownRules`.
 
 ## 3. The shape
 
 ```
-markdown file ──▶ HTMLRender.render(text, baseURL, transcriptStart)   pure String → String (selftestable)
-                        │ inserts into web/detail.html template
+markdown file ──▶ WebDetail.renderBody(text, transcriptStart:, baseURL:)   pure String → String (selftestable)
+                        │ WebDetail.page() wraps it with the CSP meta + the design tokens
                         ▼
-              DetailWebView (WKWebView)
-                 │ navigation policy: file-in-bundle/data allow · external handoff · else deny
-                 │ script messages:  seek(line offset) · toggleCheckbox(line)
+              DetailWebView (WKWebView, loadHTMLString(baseURL: nil))
+                 │ navigation policy: app events back into the app · external handoff · else deny
+                 │ app events: macrec-seek:<offset> · macrec-check://<source line>
                  ▼
         native stays: header row (caption, Summary–Transcript picker, Copy, overflow), player bar,
-        sidebar, list, search, Settings, tray
+        sidebar, list, search, Settings, tray, Live Captions, Status
 ```
 
-- **`Sources/Library/HTMLRender.swift`** — a pure function `(text, baseURL, transcriptStart) → String` (HTML), covering exactly
-  today's subset: heading ladder, lists with wrapped continuation, task checkboxes, blockquotes, code spans/fences, rules,
-  pipe tables (gated by a matching separator row), transcript seek stamps, bold/italic, links and bare URLs.
-- **`Sources/Library/Web/`** — `detail.html` (template with CSP meta), `tokens.css` (design tokens), `detail.css` (document
-  styles), `detail.js` (small: checkbox click → message, seek click → message, ready flag for the snapshot harness).
-  Declared as SwiftPM `resources:` for the package build; `install.sh`/`package.sh` copy the same directory into
-  `Contents/Resources/web` for the hybrid build. One resolver helper picks `Bundle.module` vs `Bundle.main` under
-  `#if SWIFT_PACKAGE` (same pattern as the existing conditional imports).
-- **`DetailWebView`** replaces the detail `NSTextView` (`LibraryWindow.swift:264`) behind the same header row. Interactions map
-  one-to-one to today's intercepts: `macrec-seek:` links (`LibraryWindow.swift:1580`) and `macrec-check://line` checkbox links
-  become `WKScriptMessageHandler` messages driving the *same* native player/toggler code paths.
-- **Design tokens in CSS custom properties** — the warm-amber accent from the current design pass, paper/ink neutrals, spacing
-  scale, and a **readable measure (~68–72ch)**. Light/dark via `color-scheme` + `prefers-color-scheme`, and the webview follows
-  the window's `effectiveAppearance`. The color rules of `DESIGN-main-window.md` §3 carry over verbatim: links never blue
-  (underline + ink), selection via `::selection` in the unemphasized neutral, semantic color reserved for status.
+- **`Sources/Library/WebDetail.swift`** — the renderer (`renderBody`/`page`, pure), the navigation decision
+  (`webNavigationDecision`, pure), the surface decision (`libraryDocIsWebSurface`, pure), and `DetailWebView`. The design
+  tokens and document CSS are a string constant in this file: one file, no bundle resources, so the single-swiftc build and
+  the SwiftPM build stay identical (§2.2). Split it out only when a second page needs the same tokens.
+- **`Sources/Library/MarkdownRules.swift`** — the contract both the renderer and `TranscriptExport` read: the caps
+  (`renderCap`, `inlineLineCap`), the table-separator gate, and the link allowlist/relative resolution. One place, so the
+  reading surface and the exporters cannot drift apart.
+- **Interaction bridges** — the renderer mints the same `macrec-seek:` links the transcript always used (shared offset math)
+  and `macrec-check://<line>` anchors carrying the SOURCE line the toggler edits. `DetailWebView.onAppLink` hands both to the
+  window's one document-link handler. Document CONTENT can never mint them: a pasted `[x](macrec-check://12)` stays text.
+- **Design tokens in CSS custom properties** — warm paper/ink, an amber accent with a handful of real jobs, a readable
+  measure, `word-break: keep-all` so Korean wraps at 어절 boundaries. Light/dark via `prefers-color-scheme`; the seam where
+  the pane meets the native chrome is a drawn `NSBox` separator, because the color abut alone measured 1.0008:1 in dark.
 
 ## 4. Migration contract — behaviors that must survive
 
-Each of these was paid for by an incident and already has a selftest against `MarkdownRender`; the tests port to `HTMLRender`
-with the same fixtures before the old path is deleted.
+Each was paid for by an incident. They are asserted on `WebDetail.renderBody`'s HTML with the same fixtures the
+retired renderer used, and the caps/gate/allowlist themselves live in `MarkdownRules`.
 
 - CRLF/CR normalization, probed at the UTF-16 level (`"\r\n"` is one grapheme — `contains("\r")` lies).
 - `renderCap` (400k chars → plain monospace) and `inlineLineCap` (4k chars/line — the link regex backtracks quadratically on
@@ -97,34 +95,27 @@ with the same fixtures before the old path is deleted.
   text). **New, web-specific:** raw HTML in the source is escaped by default, so pasted content can never inject markup or
   reference a remote resource.
 
-## 5. Migration — small PRs, each verifiable
+## 5. Where this stands
 
-- **W0 — spike (branch, not merged).** Prove the two gating unknowns: (a) `library-snapshot` can capture a `WKWebView`
-  offscreen (async `takeSnapshot` after a JS ready flag; `snapshotIsBlank` refuses a blank), and (b) the navigation policy as a
-  pure decision function. Deliverable: side-by-side PNGs of one fixture summary — old `NSTextView` vs new HTML — plus go/no-go
-  notes folded back into this doc.
+Shipped, each as its own PR through the full gate (`swiftformat` → `install.sh` → `selftest` → snapshots **looked at** →
+`qa.sh` → the multi-agent review protocol):
 
-  **W0 result (2026-08-03, branch `webview-w0`): GO.** (a) proven — an offscreen borderless window + `takeSnapshot`
-  after `didFinish` + 0.3 s renders real pixels in both appearances; `snapshotIsBlank` gated all four shots, none blank.
-  (b) landed — `webNavigationDecision` (pure, selftested) wired into the spike's `WKNavigationDelegate`. Visual verdict
-  from `webview-spike <dir>`: the HTML side wins outright — constrained measure, real task checkboxes, rules-only table,
-  warm tokens coherent across appearances. W1 starts from the spike's `WebDetail.swift`. One honest caveat: the spike's
-  old-side render used a bare `NSTextView` without `LibraryWindow`'s mono `linkTextAttributes`, so its blue links
-  overstate the gap — the shipping pane draws links ink-colored.
-- **W1 — Summary renders in the webview.** `HTMLRender` + assets + `DetailWebView`; Transcript stays on the old path this PR.
-  Ports the pure-function selftests; snapshot harness gains the async webview path; the PNG set goes through the standard
-  3→3→2 critique rounds at several widths and both appearances.
-- **W2 — Transcript + interaction bridges.** Seek and checkbox messages wired to the existing native handlers; scenario
-  selftest replays click → seek and toggle → file edit. Copy/Export re-verified against the raw document (they must not depend
-  on the retired text view). Find (⌘F) wired to WebKit's find API.
-- **W3 — Digest + delete the old path.** The `NSAttributedString` renderer is removed (removal pass per `AGENTS.md` — the
-  migration must not leave two renderers to drift); shared parsing helpers stay only where `HTMLRender` uses them.
-- **W4 — polish round.** Token/typography refinement through the designer-critique loop; converge before showing the
-  maintainer.
+- **W0** — proved the two gating unknowns: an offscreen `WKWebView` snapshots for real (blank-gated), and the navigation
+  policy is a pure, selftestable decision. Verdict: go.
+- **W1 (#186)** — the Summary reading view renders web; the contract (§4) ported with its fixtures; the harness learned to
+  see the surface (16 → 18 shots).
+- **W2 (#187)** — transcripts join it, with the seek and checkbox bridges; the in-window integration converged through a
+  pixel-measured critique round (fixed-height player row, one 36pt content column, the drawn seam). Its review round also
+  closed a §4 gap W1 had shipped: links now resolve against the document, so a summary's `[recording](x.wav)` is a link
+  again.
+- **W3** — every document renders web (digests and tray-opened standalone files included); the `NSTextView` keeps only plain
+  messages; the attributed-string renderer is deleted and what outlived it is `MarkdownRules`. Its selftests moved to the
+  surface that ships — every shape they pinned is asserted on the HTML the user reads.
 
-Every PR runs the full gate: `swiftformat` → `./install.sh` → `selftest` (unit + scenario) → snapshots **looked at** →
-`qa.sh` (with a Tier-2 scenario asserting the installed bundle ships `Resources/web` and produces a non-blank render) →
-the 5-lens + Codex review protocol.
+Remaining:
+
+- **W4 — polish.** Token/typography refinement through the designer-critique loop on real documents (not only the fixture),
+  and whatever the first weeks of real use surface.
 
 ## 6. Explicitly out of scope (for now)
 
@@ -136,9 +127,10 @@ the 5-lens + Codex review protocol.
 
 ## 7. Risks, ranked
 
-1. **Offscreen snapshot comes back blank.** WebKit renders out-of-process; a window that was never ordered in may not paint.
-   Mitigation: W0 proves it first (ready-flag + async snapshot, window positioned outside the visible frame if needed), and
-   `snapshotIsBlank` stays a hard gate — a harness that cannot see the thing must fail, not pass (CLAUDE.md).
+1. **Offscreen snapshot comes back blank.** WebKit renders out-of-process, so `displayIgnoringOpacity` paints a hole where
+   the pane is. Closed: the window snapshot composites WebKit's own capture into the pane's rect, fixture mode parks the
+   window offscreen (ordered, autosave detached), and a visible pane whose capture is missing or blank FAILS the shot — the
+   native chrome's brightness would otherwise sail past `snapshotIsBlank` and ship a hole as a valid PNG.
 2. **A remote fetch sneaks in via document content.** Summaries carry arbitrary pasted text. Mitigation: escape-by-default,
    the scheme allowlist, the CSP meta, the navigation policy — and a hostile fixture (`<img src="http://…">`, raw script,
    javascript: link) asserted inert in selftest.

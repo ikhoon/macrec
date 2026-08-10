@@ -1,14 +1,10 @@
 import AppKit
 import WebKit
 
-// MARK: - W0 spike: the detail document as local HTML (DESIGN-webview-ui.md)
+// MARK: - the detail document as local HTML (DESIGN-webview-ui.md)
 
-// Proves the two gating unknowns before W1 commits: (1) an offscreen WKWebView can be snapshotted
-// (snapshotIsBlank refuses a blank), (2) the navigation policy is a pure, selftestable decision.
-// The markdown subset here covers the snapshot fixture; the full MarkdownRender contract ports in W1.
-
-/// Where a navigation may go. Pure — the WKNavigationDelegate just executes this verdict (#181-style
-/// selftested decision; the webview must NEVER touch the network, see DESIGN-webview-ui.md §2).
+/// Where a navigation may go. Pure — the delegate just executes the verdict. The webview must
+/// never touch the network (DESIGN-webview-ui.md §2).
 enum WebNavDecision: Equatable {
     case allowLocal      // file: inside the bundle or the user's data folders
     case openExternally  // hand to NSWorkspace (default browser / mail / obsidian)
@@ -29,8 +25,8 @@ func webNavigationDecision(scheme: String?, fileInAllowedRoot: Bool) -> WebNavDe
 }
 
 enum WebDetail {
-    /// Design tokens + document styles, inlined for the spike (W1 moves these to bundled files).
-    /// Warm paper + ink, amber accent, ~68ch measure, system stack — both appearances.
+    /// Design tokens + document styles, inlined into the page: one file, no bundle resources, so
+    /// both builds stay identical. Warm paper + ink, amber accent, readable measure, both appearances.
     static let css = """
     :root {
       color-scheme: light dark;
@@ -116,14 +112,18 @@ enum WebDetail {
     /// inject markup or reference a remote resource — the §2 contract), then renders the subset
     /// the snapshot fixture exercises.
     static func renderBody(_ md: String, transcriptStart: Int? = nil, baseURL: URL? = nil) -> String {
-        // Same cap as MarkdownRender: a megabyte file renders as escaped plain text, never styled.
-        guard md.count <= MarkdownRender.renderCap else { return "<pre>" + esc(md) + "</pre>" }
+        // The shared cap: a megabyte file renders as escaped plain text, never styled.
+        guard md.count <= MarkdownRules.renderCap else { return "<pre>" + esc(md) + "</pre>" }
         var out: [String] = []
         var listStack: [String] = []   // open list tags: "ul" | "ol" | "tasks"
         var inFence = false
         var sawSection = false         // head-of-document treatments end at the first ## section
         var fenceBuf: [String] = []
-        let lines = md.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        // CRLF and bare CR both normalize: "\r\n" is ONE Swift grapheme, so probing for "\r" alone
+        // misses a pure-CRLF file — do the pair first, then any survivors.
+        let lines = md.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
         var i = 0
 
         func closeLists(to depth: Int = 0) {
@@ -151,7 +151,11 @@ enum WebDetail {
             }
             if inFence { fenceBuf.append(esc(raw)); continue }
             if line.isEmpty { closeLists(); continue }
-            if line.count >= 3, Set(line) == ["-"] || Set(line) == ["*"] { closeLists(); out.append("<hr>"); continue }
+            if line.count >= 3, ["-", "*", "_"].contains(where: { Set(line) == Set([Character($0)]) }) {
+                closeLists()
+                out.append("<hr>")
+                continue
+            }
             if let h = headingLevel(line) {
                 closeLists()
                 if h >= 2 { sawSection = true }
@@ -167,7 +171,7 @@ enum WebDetail {
                 continue
             }
             // Transcript stamp line: "[HH:MM:SS] Speaker: text" — stamp/speaker/text columns.
-            // The SAME parser as MarkdownRender/the seek path judges validity: [99:99:99] is prose.
+            // The SAME parser the seek path uses judges validity: [99:99:99] is prose.
             if let parsed = transcriptLineStamp(line) {
                 closeLists()
                 let stampText = String(line.prefix(parsed.length))
@@ -194,19 +198,20 @@ enum WebDetail {
                 continue
             }
             // Pipe table: a |-row becomes one only when the NEXT line is a separator with a MATCHING
-            // cell count (MarkdownRender's gate — prose with a stray "|" never turns into a grid).
+            // cell count (MarkdownRules' gate, shared with the exporters — prose with a stray
+            // "|" never turns into a grid).
             // Ragged body rows pad/truncate to the header's width.
             if line.contains("|"), i < lines.count,
-               isTableSeparator(lines[i].trimmingCharacters(in: .whitespaces)),
-               cells(lines[i].trimmingCharacters(in: .whitespaces)).count == cells(line).count {
+               MarkdownRules.isTableSeparator(lines[i].trimmingCharacters(in: .whitespaces)),
+               MarkdownRules.parseTableRow(lines[i].trimmingCharacters(in: .whitespaces)).count == MarkdownRules.parseTableRow(line).count {
                 closeLists()
-                let width = cells(line).count
-                var html = "<table><tr>" + cells(line).map { "<th>\(inline($0, baseURL: baseURL))</th>" }.joined() + "</tr>"
+                let width = MarkdownRules.parseTableRow(line).count
+                var html = "<table><tr>" + MarkdownRules.parseTableRow(line).map { "<th>\(inline($0, baseURL: baseURL))</th>" }.joined() + "</tr>"
                 i += 1   // skip separator
                 while i < lines.count {
                     let t = lines[i].trimmingCharacters(in: .whitespaces)
                     guard t.contains("|"), !t.isEmpty else { break }
-                    var row = cells(t)
+                    var row = MarkdownRules.parseTableRow(t)
                     row = row.count < width ? row + Array(repeating: "", count: width - row.count)
                         : Array(row.prefix(width))
                     html += "<tr>" + row.map { "<td>\(inline($0, baseURL: baseURL))</td>" }.joined() + "</tr>"
@@ -245,7 +250,7 @@ enum WebDetail {
                 continue
             }
             closeLists()
-            out.append("<p>" + inline(line) + "</p>")
+            out.append("<p>" + inline(line, baseURL: baseURL) + "</p>")
         }
         closeLists()
         return out.joined(separator: "\n")
@@ -257,7 +262,7 @@ enum WebDetail {
             + "<style>\(css)</style>\n" + renderBody(md, transcriptStart: transcriptStart, baseURL: baseURL)
     }
 
-    // MARK: parsing helpers (spike-scoped; W1 ports MarkdownRender's full contract + fixtures)
+    // MARK: parsing helpers
 
     /// Reverses esc() — the inline regexes run over ESCAPED text, so a captured URL must come back
     /// to its real characters before URL parsing (or "&amp;" lands in the link and a crafted quote
@@ -284,18 +289,6 @@ enum WebDetail {
     private static func headingLevel(_ s: String) -> Int? {
         let h = s.prefix(while: { $0 == "#" }).count
         return (h >= 1 && h <= 6 && s.dropFirst(h).first == " ") ? h : nil
-    }
-
-    private static func isTableSeparator(_ s: String) -> Bool {
-        let cs = cells(s)
-        return !cs.isEmpty && cs.allSatisfy { $0.contains("-") && $0.allSatisfy { "-:".contains($0) } }
-    }
-
-    private static func cells(_ s: String) -> [String] {
-        var t = s
-        if t.hasPrefix("|") { t.removeFirst() }
-        if t.hasSuffix("|") { t.removeLast() }
-        return t.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
     private static func listItem(_ raw: String) -> (level: Int, ordered: Bool, text: String)? {
@@ -349,9 +342,9 @@ enum WebDetail {
 
     /// Inline styling on an ESCAPED line: code span, [text](url), **bold**, *italic*, bare URL.
     static func inline(_ s: String, baseURL: URL? = nil) -> String {
-        // MarkdownRender's guard, same constant: pathological bracket floods backtrack
+        // The shared guard, same constant: pathological bracket floods backtrack
         // quadratically, and no real document has a 4k-char LINE that needs styling.
-        guard s.count <= MarkdownRender.inlineLineCap else { return esc(s) }
+        guard (s as NSString).length <= MarkdownRules.inlineLineCap else { return esc(s) }
         var t = esc(s)
         t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
         t = regex(t, #"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#) { m in
@@ -360,7 +353,7 @@ enum WebDetail {
             // while the text view opened it. Document CONTENT may still only mint OUTWARD links:
             // app events are the renderer's own to mint, or a pasted [x](macrec-check://12) could
             // flip the document's own lines on a click.
-            guard let url = MarkdownRender.resolveLink(unesc(m[1]), baseURL: baseURL) else { return m[0] }
+            guard let url = MarkdownRules.resolveLink(unesc(m[1]), baseURL: baseURL) else { return m[0] }
             switch webNavigationDecision(scheme: url.scheme, fileInAllowedRoot: false) {
             case .openExternally: return "<a href=\"\(esc(url.absoluteString))\">\(m[0])</a>"
             case .allowLocal, .appEvent, .deny: return m[0]
@@ -444,20 +437,23 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
     }
 }
 
-/// Which surface shows the current document — ONE decision for visibility and routing (the
-/// enablement-and-action rule). W2: a transcript entry's documents (summary AND transcript
-/// views) render web; digests wait for W3, audio/plain/standalone stay on the NSTextView.
-func libraryDocIsWebSurface(kind: LibraryEntry.Kind) -> Bool {
-    kind == .transcript
+/// Does this row have a document to read? Everything that does renders web; an audio-only row
+/// has none and gets the plain message pane instead.
+func libraryRowHasDocument(kind: LibraryEntry.Kind) -> Bool {
+    kind != .audio
 }
 
 /// The Library detail's web surface (W1: Summary only).
 final class DetailWebView: WKWebView, WKNavigationDelegate {
     /// seek/checkbox events minted by the renderer, handed back to the hosting window.
     var onAppLink: ((URL) -> Void)?
-    /// True once the current document finished loading — the snapshot composite waits on this.
+    /// A link no installed app would open — silence at the click is the bug this reports.
+    var onOpenFailed: ((URL) -> Void)?
+    /// True once the CURRENT navigation finished — the snapshot composite waits on this.
     private(set) var isLoaded = false
     private var current: WKNavigation?
+    /// What the window last handed this view — the DOM itself is out of process.
+    private(set) var lastHTML = ""
 
     init() {
         super.init(frame: .zero, configuration: WKWebViewConfiguration())
@@ -470,14 +466,14 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
 
     func show(markdown: String, transcriptStart: Int? = nil, baseURL: URL? = nil) {
         isLoaded = false
+        lastHTML = WebDetail.page(markdown, transcriptStart: transcriptStart, baseURL: baseURL)
         // baseURL stays nil: the page must never resolve or fetch anything itself (§2). Document
         // links are resolved to absolute URLs at RENDER time instead.
         current = loadHTMLString(WebDetail.page(markdown, transcriptStart: transcriptStart,
                                                 baseURL: baseURL), baseURL: nil)
     }
 
-    /// Only the CURRENT navigation may declare the pane loaded — a fast Summary→Transcript flip
-    /// would otherwise let the old page's didFinish green-light a snapshot of stale content.
+    /// A fast Summary→Transcript flip must not let the old page's finish green-light a snapshot.
     func webView(_: WKWebView, didFinish nav: WKNavigation!) {
         guard nav === current else { return }
         isLoaded = true
@@ -491,7 +487,7 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
         case .allowLocal:
             decisionHandler(.allow)
         case .openExternally:
-            if let u = action.request.url { NSWorkspace.shared.open(u) }
+            if let u = action.request.url, !NSWorkspace.shared.open(u) { onOpenFailed?(u) }
             decisionHandler(.cancel)
         case .appEvent:
             if let u = action.request.url { onAppLink?(u) }

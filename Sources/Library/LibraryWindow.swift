@@ -71,7 +71,7 @@ func libraryRoots(transcripts: String, summaryOut: String, dailyOut: String, aud
 /// answering "what did macrec catch today?" used to mean digging through Finder. Left: days and
 /// entries; right: the selected transcript/summary, with Open / Reveal for the real file.
 final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NSOutlineViewDelegate,
-    NSSplitViewDelegate, AVAudioPlayerDelegate, NSTextViewDelegate, NSSearchFieldDelegate {
+    NSSplitViewDelegate, AVAudioPlayerDelegate, NSSearchFieldDelegate {
     static let shared = LibraryWindow()
     private var window: NSWindow?
     private let outline = NSOutlineView()
@@ -100,6 +100,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     private let textView = NSTextView()
     private let detailWeb = DetailWebView()
     private let paneSeparator = NSBox()
+    /// Which surface last received content. Visibility follows THIS, not the selection: an
+    /// unreadable file writes a plain message, and the pane must not keep showing the old one.
+    private enum DocSurface { case web, plain }
+    private var docSurface: DocSurface = .plain
     private let headerLabel = NSTextField(labelWithString: "")
     private let docPicker = MonoSegmented(labels: ["Summary", "Transcript"])   // was default-styled → accent-blue
     private let openBtn = NSButton(title: "Open", target: nil, action: nil)
@@ -200,12 +204,12 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         applyHeaderActions()
         if let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
             let text = String(decoding: data.prefix(2_000_000), as: UTF8.self)
-            textView.textStorage?.setAttributedString(MarkdownRender.render(text, baseURL: url, transcriptStart: nil))
-            textView.scrollToBeginningOfDocument(nil)
+            detailWeb.show(markdown: text, baseURL: url)
+            docSurface = .web
         } else {
             setPlainDoc("(could not read \(url.path))")
         }
-        applyDocSurface()   // a standalone render is always the text surface — never a stale summary
+        applyDocSurface()
     }
 
     /// Re-scan sources. Called on open, on focus, and when the engine saves a transcript — the
@@ -417,15 +421,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         summaryBar.edgeInsets = NSEdgeInsets(top: 0, left: 36, bottom: 6, right: 10)
 
         textView.isEditable = false
-        // Mono links: NSTextView paints .link runs with its own attributes (default accent blue),
-        // overriding the attributed string — pin them to underlined label gray here.
-        textView.linkTextAttributes = [
-            .foregroundColor: NSColor.labelColor,
-            .underlineStyle: NSUnderlineStyle.single.rawValue,
-            .cursor: NSCursor.pointingHand,
-        ]
         textView.isSelectable = true
-        textView.delegate = self   // intercepts macrec-seek: stamp clicks (clickedOnLink below)
         textView.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.textContainerInset = NSSize(width: 10, height: 10)
         textView.isVerticallyResizable = true
@@ -437,9 +433,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         rightScroll.hasVerticalScroller = true
         detailWeb.isHidden = true   // applyDocSurface() owns both surfaces' visibility
         // Web app-events reuse the SAME handler the text view's clicks go through — one decision.
-        detailWeb.onAppLink = { [weak self] url in
-            guard let self else { return }
-            _ = self.textView(self.textView, clickedOnLink: url, at: 0)
+        detailWeb.onAppLink = { [weak self] url in self?.handleDocumentLink(url) }
+        detailWeb.onOpenFailed = { [weak self] url in
+            self?.surfaceDocumentFailure("Couldn't open the link",
+                                         "No installed app opens \(url.absoluteString).")
         }
 
         // Audio player bar — between the header and the document.
@@ -920,7 +917,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     private func loadDoc() {
         guard let e = selected, let url = currentDocURL() else { return }
-        if e.kind == .audio {   // no document to read — the player bar is the content
+        guard libraryRowHasDocument(kind: e.kind) else {   // the player bar is the content
             setPlainDoc("Audio-only recording (no transcript) — press ▶ to play, or Open it in your player.")
             return
         }
@@ -930,21 +927,13 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             let capped = data.prefix(2_000_000)
             let text = String(decoding: capped, as: UTF8.self)
                 + (data.count > capped.count ? "\n\n… (truncated view — Open shows the full file)" : "")
-            if docSurfaceIsWeb(for: e) {
-                // Seek links only on the TRANSCRIPT view of a row that has audio — the same
-                // condition as the text path, feeding the same shared offset math.
-                let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
-                let start = (showingTranscript && e.audioURL != nil) ? libraryStartSeconds(e.time) : nil
-                detailWeb.show(markdown: text, transcriptStart: start, baseURL: url)
-            } else {
-                // Seek links only on the TRANSCRIPT view of a row that has audio: the line stamps and
-                // the stem's start minute are both wall-clock, so their difference is the play offset.
-                let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
-                let start = (e.kind == .transcript && showingTranscript && e.audioURL != nil)
-                    ? libraryStartSeconds(e.time) : nil
-                textView.textStorage?.setAttributedString(
-                    MarkdownRender.render(text, baseURL: url, transcriptStart: start))
-            }
+            // Seek links only on the TRANSCRIPT view of a row that has audio: the line stamps and
+            // the stem's start minute are both wall-clock, so their difference is the play offset.
+            let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
+            let start = (e.kind == .transcript && showingTranscript && e.audioURL != nil)
+                ? libraryStartSeconds(e.time) : nil
+            detailWeb.show(markdown: text, transcriptStart: start, baseURL: url)
+            docSurface = .web
         } else {
             setPlainDoc("(could not read \(url.path))")
         }
@@ -952,23 +941,18 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         textView.scrollToBeginningOfDocument(nil)
     }
 
-    /// The web surface owns a transcript entry's documents (pure decision, selftested).
-    private func docSurfaceIsWeb(for e: LibraryEntry) -> Bool {
-        libraryDocIsWebSurface(kind: e.kind)
-    }
-
     /// ONE visibility decision for the two document surfaces — every path that swaps sections or
     /// documents funnels here, so the surfaces can never both show (or both hide) by drift.
     private func applyDocSurface() {
-        let web = section == .library && selected.map { docSurfaceIsWeb(for: $0) } == true
+        let web = section == .library && docSurface == .web
         detailWeb.isHidden = !web
         paneSeparator.isHidden = headBar.isHidden   // the seam belongs to the document chrome
         textView.enclosingScrollView?.isHidden = section != .library || web
     }
 
-    /// Plain messages go through the SAME attributed channel as rendered documents — assigning
-    /// textView.string after setAttributedString inherits whatever font/paragraph style the last
-    /// document ended with (a heading-first doc left the error message in 19 pt bold).
+    /// Plain messages carry EXPLICIT attributes: assigning textView.string instead would inherit
+    /// whatever style the previous message ended with (a heading-first document once left the
+    /// error message in 19 pt bold, back when documents shared this view).
     private func setPlainDoc(_ msg: String, centered: Bool = false) {
         var attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
@@ -979,6 +963,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             attrs[.paragraphStyle] = p
         }
         textView.textStorage?.setAttributedString(NSAttributedString(string: msg, attributes: attrs))
+        docSurface = .plain
         applyDocSurface()   // writing the plain surface always re-decides which surface shows
     }
 
@@ -1175,7 +1160,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     /// A transcript stamp was clicked: seek the lazily loaded player there and play. Foreign links
     /// return false → NSTextView's default handling (NSWorkspace) — macrec-seek: never reaches it.
-    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+    /// One handler for every document-surface link, whatever mints it.
+    @discardableResult
+    func handleDocumentLink(_ link: Any) -> Bool {
         // A checkbox click flips the SOURCE line and re-renders — the file is the truth.
         if let n = macrecCheckLine(link) { toggleCheckbox(atSourceLine: n); return true }
         guard let secs = macrecSeekSeconds(link) else { return false }
@@ -1658,19 +1645,23 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     /// A failed click must be VISIBLE (silent-failure rule), not only logged.
     private func surfaceCheckboxFailure(_ msg: String) {
+        surfaceDocumentFailure("Couldn't toggle the checkbox", msg)
+    }
+
+    /// A document-surface action that could not happen says so where it was clicked.
+    private func surfaceDocumentFailure(_ title: String, _ msg: String) {
         checkboxFailureForTest = msg
         guard let win = window, win.isVisible else { return }
         let a = NSAlert()
         a.alertStyle = .warning
-        a.messageText = "Couldn't toggle the checkbox"
+        a.messageText = title
         a.informativeText = msg
         a.beginSheetModal(for: win, completionHandler: nil)
     }
 
     // Selection-driven state, readable by selftests: drive rows like a user, assert the derivation
     // (player bar visibility, lazy load, resets) without audible playback.
-    /// Selects the OUTLINE row too — the snapshot must show the quiet-gray selection next to the
-    /// pane, or every review PNG is blind to the selection treatment (in-window critique).
+    /// Selects the OUTLINE row too, so a snapshot shows the selection next to the pane.
     func selectForTest(_ e: LibraryEntry?) {
         showEntry(e)
         if let e, let row = rowForEntry(e) {
@@ -1813,6 +1804,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// Which surface is showing — the selftest asserts the WIRING, not just the pure decision.
     var docSurfaceIsWebForTest: Bool { !detailWeb.isHidden }
 
+    /// The HTML last handed to the document surface — what a re-render actually produced.
+    var docHTMLForTest: String { detailWeb.lastHTML }
+
     /// Is the chrome→document seam drawn right now? (It must appear WITH the header strip.)
     var paneSeamVisibleForTest: Bool { !paneSeparator.isHidden }
 
@@ -1820,9 +1814,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// crosses, so the bridge test proves the WIRING and not just the shared handler.
     func fireAppLinkForTest(_ url: URL) { detailWeb.onAppLink?(url) }
 
-    /// The in-window integration contract (critique round): fixed player-bar height, the shared
-    /// 36pt content column, and a DRAWN chrome→document seam. Pinned so refactors can't silently
-    /// drop what the pixel critics fixed.
+    /// The in-window layout contract: fixed player-bar height, the shared 36pt content column,
+    /// and a DRAWN chrome→document seam.
     var paneLayoutContractForTest: Bool {
         playerBar.constraints.contains { $0.firstAttribute == .height && $0.constant == 34 }
             && headBar.edgeInsets.left == 36 && summaryBar.edgeInsets.left == 36
@@ -1831,12 +1824,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             .contains { ($0 as? NSBox)?.boxType == .separator } == true
     }
 
-    /// Reads the TEXT surface only. Returns "" while the web surface is active so a test can
-    /// never "verify" summary content by reading the hidden text view (review: hole #4).
-    var docTextForTest: String {
-        if section == .library, let sel = selected, docSurfaceIsWeb(for: sel) { return "" }
-        return textView.string
-    }
+    /// The TEXT surface holds only PLAIN messages (audio-only, unreadable file, empty state) —
+    /// "" while a document shows, so a test can never read document content out of a hidden view.
+    var docTextForTest: String { docSurfaceIsWebForTest ? "" : textView.string }
     var clockTextForTest: String { clockLabel.stringValue }
     var seekMaxForTest: Double { seekSlider.maxValue }
     // Increment-2 hooks: header actions + seek links, driven like a user but without panels/audio.
@@ -1863,11 +1853,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     }
     var playerTimeForTest: Double { player?.currentTime ?? -1 }
     var playerPlayingForTest: Bool { player?.isPlaying ?? false }
-    var docAttributedForTest: NSAttributedString { textView.attributedString() }
     func rerunClickForTest() { rerunClicked() }
     func resetRerunForTest() { rerunPhase.removeAll() }
     func mutePlayerForTest() { player?.volume = 0 }
-    func clickLinkForTest(_ link: Any) -> Bool { textView(textView, clickedOnLink: link, at: 0) }
+    func clickLinkForTest(_ link: Any) -> Bool { handleDocumentLink(link) }
     func pickDocForTest(_ segment: Int) {
         guard !docPicker.isHidden else { return }
         docPicker.performClickForTest(segment)   // fires the real onChange → docPicked → loadDoc
