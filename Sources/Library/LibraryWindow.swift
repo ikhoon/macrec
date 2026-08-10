@@ -70,6 +70,9 @@ func libraryRoots(transcripts: String, summaryOut: String, dailyOut: String, aud
 /// What got transcribed and summarized, by day — the tray menu shows only the LAST result, and
 /// answering "what did macrec catch today?" used to mean digging through Finder. Left: days and
 /// entries; right: the selected transcript/summary, with Open / Reveal for the real file.
+/// The window's own palette. The document pane is warm paper (WebDetail's tokens); the chrome used
+/// to be stock white/black beside it, which read as two products stapled at the divider. These are
+/// the same family, one step cooler, so the frame belongs to the page it holds.
 final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NSOutlineViewDelegate,
     NSSplitViewDelegate, AVAudioPlayerDelegate, NSSearchFieldDelegate {
     static let shared = LibraryWindow()
@@ -333,6 +336,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         listScroll = leftScroll
         leftScroll.documentView = outline
         leftScroll.hasVerticalScroller = true
+        // The list is part of the panel, not a white sheet dropped into it — the seam under the
+        // calendar was the tell that the sidebar had been assembled rather than designed.
+        leftScroll.drawsBackground = false
+        outline.backgroundColor = .clear
+        outline.floatsGroupRows = true   // the day header stays put while its day scrolls
         // The calendar rides ABOVE the list in the left pane; its pick becomes the day filter.
         calendarView.onPick = { [weak self] day in
             guard let self else { return }
@@ -371,9 +379,21 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
         // The month grid lives in the LEFT pane too (hidden in List mode); clicking a chip fills the
         // shared RIGHT doc pane — a side panel, not a modal popover (user request).
+        let sidebar = NSVisualEffectView()
+        sidebar.material = .sidebar
+        sidebar.blendingMode = .behindWindow
+        sidebar.state = .followsWindowActiveState
         let left = NSStackView(views: [nav, calendarView, leftScroll, monthView])
         left.orientation = .vertical
         left.spacing = 0
+        left.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.addSubview(left)
+        NSLayoutConstraint.activate([
+            left.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            left.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            left.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            left.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
+        ])
         for v in [nav, calendarView, leftScroll, monthView] {
             v.leadingAnchor.constraint(equalTo: left.leadingAnchor).isActive = true
             v.trailingAnchor.constraint(equalTo: left.trailingAnchor).isActive = true
@@ -508,7 +528,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         split.isVertical = true
         split.dividerStyle = .thin
         split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(left)
+        split.addArrangedSubview(sidebar)
         split.addArrangedSubview(right)
         // Classic (autoresizing) pane sizing, NOT autolayout — for BOTH panes: with anchored
         // arranged subviews the split view logged an ambiguous-layout warning and refused full
@@ -1411,10 +1431,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     func outlineView(_ v: NSOutlineView, isGroupItem item: Any) -> Bool { item is LibraryDay }
     func outlineView(_ v: NSOutlineView, shouldSelectItem item: Any) -> Bool { item is LibraryEntry }
 
-    /// An entry row's cell: icon + one-line label + an always-visible trash button (user ask: the
-    /// delete affordance must be reachable from the LIST, not only the detail pane). The button is
-    /// subtle (borderless, template-tinted) so a hundred rows don't shout; `entry`/`owner` are
-    /// re-bound to the row's CURRENT entry on every reuse so a recycled cell can never delete a
+    /// An entry row's cell: icon + one-line label + a trash button that appears on HOVER (the
+    /// affordance must be reachable from the LIST, but a column of trash cans reads as a database
+    /// admin table, not a library — no Mac list shows destructive actions at rest). `entry`/`owner`
+    /// are re-bound to the row's CURRENT entry on every reuse so a recycled cell can never delete a
     /// stale one.
     final class LibraryEntryCell: NSTableCellView {
         let deleteBtn: NSButton = {
@@ -1443,7 +1463,23 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             super.init(frame: frame)
             deleteBtn.target = self
             deleteBtn.action = #selector(deleteTapped)
+            deleteBtn.alphaValue = 0
         }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: bounds,
+                                           options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                           owner: self))
+        }
+
+        override func mouseEntered(with _: NSEvent) { deleteBtn.animator().alphaValue = 1 }
+        override func mouseExited(with _: NSEvent) { deleteBtn.animator().alphaValue = 0 }
+
+        /// The snapshot harness has no pointer — without this every review PNG would be blind to
+        /// the control's existence.
+        func revealDeleteForTest() { deleteBtn.alphaValue = 1 }
 
         @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
@@ -1462,6 +1498,16 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     final class MonoRowView: NSTableRowView {
         override var isEmphasized: Bool { get { false } set {} }   // AppKit re-sets it on focus; pin it
+
+        // Selection is the app's accent, quietly: stock gray read as "nothing chosen" next to a
+        // warm document, and the emphasized blue belongs to no palette here at all.
+        override func drawSelection(in dirtyRect: NSRect) {
+            guard selectionHighlightStyle != .none, isSelected else { return }
+            // Drawn, not a layer color, so it re-resolves per appearance; and the app's own
+            // unemphasized token rather than the document's amber — the accent belongs to the page.
+            NSColor.unemphasizedSelectedContentBackgroundColor.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 6, yRadius: 6).fill()
+        }
     }
 
     func outlineView(_ v: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -1902,6 +1948,16 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
                 }
                 let f = visibleRect(v)
                 if f.isEmpty { return }   // scrolled out of view — nothing to assert about overlap
+                // A table lays out its own rows, and a FLOATING group header sits over the rows it
+                // heads by design — overlap there is the feature, not the bug. Cells keep the
+                // collapse check above (a crushed cell is still a defect); only overlap is exempt.
+                var inTableRow = false
+                var a: NSView? = v
+                while let anc = a, anc !== content {
+                    if anc is NSTableRowView { inTableRow = true; break }
+                    a = anc.superview
+                }
+                if inTableRow { return }
                 for (on, of) in rects where of.intersects(f) && of.intersection(f).width > 8
                     && of.intersection(f).height > 8 {
                     issues.append("library: \(name) overlaps \(on)")
