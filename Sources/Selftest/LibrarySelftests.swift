@@ -58,6 +58,12 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     // the pure matcher. Both fixture rows have no file on disk, so they must resolve via the index.
     let wTx = URL(fileURLWithPath: "/tmp/wire-tx.md"), wSum = URL(fileURLWithPath: "/tmp/wire-sum.md")
     let wDig = URL(fileURLWithPath: "/tmp/wire-2026-03-02.md")
+    // On DISK: the pane can only report "web" if a document really loaded into it — these rows
+    // used to point at absent files, so the wiring check passed over an empty pane.
+    for (u, body) in [(wTx, "# transcript\n\n[14:01:12] Me: hi"), (wSum, "# summary\n\nbody"),
+                      (wDig, "# digest\n\nbody")] {
+        try? body.write(to: u, atomically: true, encoding: .utf8)
+    }
     LibraryWindow.shared.loadFixtureForTest([LibraryDay(day: "2026-03-02", entries: [
         LibraryEntry(day: "2026-03-02", time: nil, title: nil, kind: .digest, url: wDig, summaryURL: nil, audioURL: nil),
         LibraryEntry(day: "2026-03-02", time: "14:00", title: "x", kind: .transcript, url: wTx, summaryURL: wSum, audioURL: nil),
@@ -75,7 +81,9 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     _ = LibraryWindow.shared.showSelectingForTest(wDig)
     let webOnDigest = LibraryWindow.shared.docSurfaceIsWebForTest
     check("webdetail: every document view lands on the WEB surface (wiring)",
-          webOnSummary && webOnTranscript && webOnDigest)
+          webOnSummary && webOnTranscript && webOnDigest
+              && LibraryWindow.shared.docHTMLForTest.contains("digest"))   // the doc really loaded
+    for u in [wTx, wSum, wDig] { try? FileManager.default.removeItem(at: u) }
     // W2 BRIDGE scenario: a checkbox click arriving from the WEB surface routes through the ONE
     // shared handler, flips the SOURCE file, and the pane stays web after the re-render. The seek
     // arm is covered for ROUTING (no audio → handled quietly); audible seek is install-QA.
@@ -90,11 +98,28 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     let bridgeWeb = LibraryWindow.shared.docSurfaceIsWebForTest
     LibraryWindow.shared.fireAppLinkForTest(URL(string: "macrec-check://2")!)
     let bridgeFlipped = (try? String(contentsOf: bridgeFile, encoding: .utf8))?.contains("- [x] track me") == true
-    let seekRouted = LibraryWindow.shared.textView(NSTextView(), clickedOnLink: URL(string: "macrec-seek:5")!, at: 0)
+    let seekRouted = LibraryWindow.shared.handleDocumentLink(URL(string: "macrec-seek:5")!)
     let copyParity = LibraryWindow.shared.copyDocTextForTest == (try? String(contentsOf: bridgeFile, encoding: .utf8))
     check("webdetail: the web bridge flips the source checkbox; seek routes; Copy reads the file",
           bridgeWeb && bridgeFlipped && seekRouted && copyParity
               && LibraryWindow.shared.docSurfaceIsWebForTest)   // still web after the re-render
+    // An unreadable document must SHOW its refusal: visibility follows what actually loaded, so
+    // the plain message wins the pane instead of a stale document staying up (review P0).
+    let goneFile = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("macrec-gone-\(UUID().uuidString).md")
+    try? "# here\n\nbody".write(to: goneFile, atomically: true, encoding: .utf8)
+    _ = LibraryWindow.shared.showSelectingForTest(goneFile)
+    let goneWasWeb = LibraryWindow.shared.docSurfaceIsWebForTest
+    // Still THERE, but no longer readable (a vanished file never renders at all — this is the
+    // shape that actually reaches the reader: permissions, a broken mount, a sync conflict).
+    try? FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: goneFile.path)
+    _ = LibraryWindow.shared.showSelectingForTest(goneFile)
+    check("library: an unreadable document surfaces its refusal instead of a stale pane",
+          goneWasWeb && !LibraryWindow.shared.docSurfaceIsWebForTest
+              && LibraryWindow.shared.docTextForTest.contains("could not read"))
+    try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: goneFile.path)
+    try? FileManager.default.removeItem(at: goneFile)
+
     // The seam is chrome, not decoration: it must appear WITH the header strip on selection and
     // leave with it — selecting out of an empty Library used to leave it behind (review).
     LibraryWindow.shared.selectForTest(nil)
@@ -516,7 +541,19 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("**unterminated\n`lone tick\n*stars **everywhere").isEmpty
                   && WebDetail.renderBody("").isEmpty
                   && WebDetail.renderBody("```\nraw -::~ art\n```\nafter").contains("<pre><code>raw -::~ art")
-                  && !WebDetail.renderBody("```\nraw -::~ art\n```\nafter").contains("```"))
+                  && !WebDetail.renderBody("```\nraw -::~ art\n```\nafter").contains("```")
+                  // Bullets are a list, all three rule spellings draw one, a bare-CR file (classic
+                  // Mac endings) normalizes, and a relative link works in PROSE, not just in a list
+                  // — each one a shape the retired renderer had and the migration nearly dropped.
+                  && wh.contains("<ul>")
+                  && WebDetail.renderBody("a\n---\nb").contains("<hr>")
+                  && WebDetail.renderBody("a\n***\nb").contains("<hr>")
+                  && WebDetail.renderBody("a\n___\nb").contains("<hr>")
+                  && WebDetail.renderBody("## N\rHello\r").contains("<h2>N</h2>")
+                  && !WebDetail.renderBody("## N\rHello\r").contains("\r")
+                  && WebDetail.renderBody("see [rec](../a/x.wav) inline",
+                                          baseURL: URL(fileURLWithPath: "/t/2026-03/doc.md"))
+                  .contains("href=\"file:///t/a/x.wav\""))
         check("webdetail: CRLF normalizes, seek stamp beats the table branch, cell-count gates tables",
               WebDetail.renderBody("# A\r\n> q\r\n").contains("<h1>A</h1>")
                   && WebDetail.renderBody("[14:01:12] Me: a | b\n|---|---|").contains("class=\"stamp\"")

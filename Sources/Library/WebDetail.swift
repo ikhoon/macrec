@@ -29,8 +29,8 @@ func webNavigationDecision(scheme: String?, fileInAllowedRoot: Bool) -> WebNavDe
 }
 
 enum WebDetail {
-    /// Design tokens + document styles, inlined for the spike (W1 moves these to bundled files).
-    /// Warm paper + ink, amber accent, ~68ch measure, system stack — both appearances.
+    /// Design tokens + document styles, inlined into the page: one file, no bundle resources, so
+    /// both builds stay identical. Warm paper + ink, amber accent, readable measure, both appearances.
     static let css = """
     :root {
       color-scheme: light dark;
@@ -123,7 +123,11 @@ enum WebDetail {
         var inFence = false
         var sawSection = false         // head-of-document treatments end at the first ## section
         var fenceBuf: [String] = []
-        let lines = md.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        // CRLF and bare CR both normalize: "\r\n" is ONE Swift grapheme, so probing for "\r" alone
+        // misses a pure-CRLF file — do the pair first, then any survivors.
+        let lines = md.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n")
         var i = 0
 
         func closeLists(to depth: Int = 0) {
@@ -151,7 +155,11 @@ enum WebDetail {
             }
             if inFence { fenceBuf.append(esc(raw)); continue }
             if line.isEmpty { closeLists(); continue }
-            if line.count >= 3, Set(line) == ["-"] || Set(line) == ["*"] { closeLists(); out.append("<hr>"); continue }
+            if line.count >= 3, ["-", "*", "_"].contains(where: { Set(line) == Set([Character($0)]) }) {
+                closeLists()
+                out.append("<hr>")
+                continue
+            }
             if let h = headingLevel(line) {
                 closeLists()
                 if h >= 2 { sawSection = true }
@@ -194,19 +202,20 @@ enum WebDetail {
                 continue
             }
             // Pipe table: a |-row becomes one only when the NEXT line is a separator with a MATCHING
-            // cell count (the shared gate — prose with a stray "|" never turns into a grid).
+            // cell count (MarkdownRules' gate, shared with the exporters — prose with a stray
+            // "|" never turns into a grid).
             // Ragged body rows pad/truncate to the header's width.
             if line.contains("|"), i < lines.count,
-               isTableSeparator(lines[i].trimmingCharacters(in: .whitespaces)),
-               cells(lines[i].trimmingCharacters(in: .whitespaces)).count == cells(line).count {
+               MarkdownRules.isTableSeparator(lines[i].trimmingCharacters(in: .whitespaces)),
+               MarkdownRules.parseTableRow(lines[i].trimmingCharacters(in: .whitespaces)).count == MarkdownRules.parseTableRow(line).count {
                 closeLists()
-                let width = cells(line).count
-                var html = "<table><tr>" + cells(line).map { "<th>\(inline($0, baseURL: baseURL))</th>" }.joined() + "</tr>"
+                let width = MarkdownRules.parseTableRow(line).count
+                var html = "<table><tr>" + MarkdownRules.parseTableRow(line).map { "<th>\(inline($0, baseURL: baseURL))</th>" }.joined() + "</tr>"
                 i += 1   // skip separator
                 while i < lines.count {
                     let t = lines[i].trimmingCharacters(in: .whitespaces)
                     guard t.contains("|"), !t.isEmpty else { break }
-                    var row = cells(t)
+                    var row = MarkdownRules.parseTableRow(t)
                     row = row.count < width ? row + Array(repeating: "", count: width - row.count)
                         : Array(row.prefix(width))
                     html += "<tr>" + row.map { "<td>\(inline($0, baseURL: baseURL))</td>" }.joined() + "</tr>"
@@ -245,7 +254,7 @@ enum WebDetail {
                 continue
             }
             closeLists()
-            out.append("<p>" + inline(line) + "</p>")
+            out.append("<p>" + inline(line, baseURL: baseURL) + "</p>")
         }
         closeLists()
         return out.joined(separator: "\n")
@@ -284,18 +293,6 @@ enum WebDetail {
     private static func headingLevel(_ s: String) -> Int? {
         let h = s.prefix(while: { $0 == "#" }).count
         return (h >= 1 && h <= 6 && s.dropFirst(h).first == " ") ? h : nil
-    }
-
-    private static func isTableSeparator(_ s: String) -> Bool {
-        let cs = cells(s)
-        return !cs.isEmpty && cs.allSatisfy { $0.contains("-") && $0.allSatisfy { "-:".contains($0) } }
-    }
-
-    private static func cells(_ s: String) -> [String] {
-        var t = s
-        if t.hasPrefix("|") { t.removeFirst() }
-        if t.hasSuffix("|") { t.removeLast() }
-        return t.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
     private static func listItem(_ raw: String) -> (level: Int, ordered: Bool, text: String)? {
@@ -445,7 +442,7 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
 }
 
 /// Which surface shows the current document — ONE decision for visibility and routing (the
-/// enablement-and-action rule). W3: every DOCUMENT renders web — transcripts, their summaries and
+/// enablement-and-action rule): every DOCUMENT renders web — transcripts, their summaries and
 /// digests alike. An audio-only row has no document at all; it gets the plain message pane.
 func libraryDocIsWebSurface(kind: LibraryEntry.Kind) -> Bool {
     kind != .audio
