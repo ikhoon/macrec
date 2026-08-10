@@ -18,7 +18,9 @@ enum WebNavDecision: Equatable {
 
 func webNavigationDecision(scheme: String?, fileInAllowedRoot: Bool) -> WebNavDecision {
     switch scheme?.lowercased() {
-    case "file": return fileInAllowedRoot ? .allowLocal : .deny
+    // In an allowed root the webview may load it in place; a DOCUMENT's own file link (no base to
+    // navigate to) hands off to the system — the text view's behavior, and never a dead anchor.
+    case "file": return fileInAllowedRoot ? .allowLocal : .openExternally
     case "about": return .allowLocal            // loadHTMLString's initial about:blank
     case "http", "https", "mailto", "obsidian": return .openExternally
     case "macrec-seek", "macrec-check": return .appEvent   // the renderer minted it; the app consumes it
@@ -113,7 +115,7 @@ enum WebDetail {
     /// The spike's markdown → HTML body. Escapes source HTML first (pasted content can never
     /// inject markup or reference a remote resource — the §2 contract), then renders the subset
     /// the snapshot fixture exercises.
-    static func renderBody(_ md: String, transcriptStart: Int? = nil) -> String {
+    static func renderBody(_ md: String, transcriptStart: Int? = nil, baseURL: URL? = nil) -> String {
         // Same cap as MarkdownRender: a megabyte file renders as escaped plain text, never styled.
         guard md.count <= MarkdownRender.renderCap else { return "<pre>" + esc(md) + "</pre>" }
         var out: [String] = []
@@ -153,7 +155,7 @@ enum WebDetail {
             if let h = headingLevel(line) {
                 closeLists()
                 if h >= 2 { sawSection = true }
-                out.append("<h\(h)>" + inline(String(line.dropFirst(h + 1))) + "</h\(h)>")
+                out.append("<h\(h)>" + inline(String(line.dropFirst(h + 1)), baseURL: baseURL) + "</h\(h)>")
                 continue
             }
             if line.hasPrefix("> ") || line == ">" {
@@ -161,7 +163,7 @@ enum WebDetail {
                 // Before the first section, a quote is the summarizer's own preamble — a callout
                 // chip, not "someone being quoted" (design round 1: semantic false cognate).
                 let cls = sawSection ? "" : " class=\"note\""
-                out.append("<blockquote\(cls)>" + inline(String(line.dropFirst(line == ">" ? 1 : 2))) + "</blockquote>")
+                out.append("<blockquote\(cls)>" + inline(String(line.dropFirst(line == ">" ? 1 : 2)), baseURL: baseURL) + "</blockquote>")
                 continue
             }
             // Transcript stamp line: "[HH:MM:SS] Speaker: text" — stamp/speaker/text columns.
@@ -187,8 +189,8 @@ enum WebDetail {
                     rest = String(rest[w.upperBound...]).trimmingCharacters(in: .whitespaces)
                 }
                 out.append("<div class=\"say\">" + stamp
-                    + "<span class=\"who\">" + inline(who) + "</span>"
-                    + "<span class=\"text\">" + inline(rest) + "</span></div>")
+                    + "<span class=\"who\">" + inline(who, baseURL: baseURL) + "</span>"
+                    + "<span class=\"text\">" + inline(rest, baseURL: baseURL) + "</span></div>")
                 continue
             }
             // Pipe table: a |-row becomes one only when the NEXT line is a separator with a MATCHING
@@ -199,7 +201,7 @@ enum WebDetail {
                cells(lines[i].trimmingCharacters(in: .whitespaces)).count == cells(line).count {
                 closeLists()
                 let width = cells(line).count
-                var html = "<table><tr>" + cells(line).map { "<th>\(inline($0))</th>" }.joined() + "</tr>"
+                var html = "<table><tr>" + cells(line).map { "<th>\(inline($0, baseURL: baseURL))</th>" }.joined() + "</tr>"
                 i += 1   // skip separator
                 while i < lines.count {
                     let t = lines[i].trimmingCharacters(in: .whitespaces)
@@ -207,7 +209,7 @@ enum WebDetail {
                     var row = cells(t)
                     row = row.count < width ? row + Array(repeating: "", count: width - row.count)
                         : Array(row.prefix(width))
-                    html += "<tr>" + row.map { "<td>\(inline($0))</td>" }.joined() + "</tr>"
+                    html += "<tr>" + row.map { "<td>\(inline($0, baseURL: baseURL))</td>" }.joined() + "</tr>"
                     i += 1
                 }
                 out.append(html + "</table>")
@@ -219,7 +221,7 @@ enum WebDetail {
                 if !sawSection, listStack.isEmpty, !item.ordered, item.level == 0,
                    taskBox(item.text) == nil, let pairs = metaRun(startingAt: i - 1, lines: lines) {
                     out.append("<dl class=\"meta\">" + pairs.map {
-                        "<div><dt>\(inline($0.0))</dt><dd>\(metaValue($0.1))</dd></div>"
+                        "<div><dt>\(inline($0.0, baseURL: baseURL))</dt><dd>\(metaValue($0.1, baseURL: baseURL))</dd></div>"
                     }.joined() + "</dl>")
                     i = i - 1 + pairs.count
                     continue
@@ -229,7 +231,7 @@ enum WebDetail {
                     let srcLine = i - 1   // the toggler edits THIS source line (checkboxLineIndex)
                     out.append("<li class=\"\(box.checked ? "done" : "open")\">"
                         + "<a class=\"box\" href=\"macrec-check://\(srcLine)\" aria-label=\"toggle\"></a>"
-                        + inline(box.text) + "</li>")
+                        + inline(box.text, baseURL: baseURL) + "</li>")
                     continue
                 }
                 let want = item.level + 1
@@ -239,7 +241,7 @@ enum WebDetail {
                 // without this, "1. numbered" lands as a <li> inside the previous <ul>.
                 if listStack.count == want, listStack.last != desired { closeLists(to: want - 1) }
                 while listStack.count < want { openList(desired) }
-                out.append("<li>" + inline(item.text) + "</li>")
+                out.append("<li>" + inline(item.text, baseURL: baseURL) + "</li>")
                 continue
             }
             closeLists()
@@ -249,13 +251,24 @@ enum WebDetail {
         return out.joined(separator: "\n")
     }
 
-    static func page(_ md: String, transcriptStart: Int? = nil) -> String {
+    static func page(_ md: String, transcriptStart: Int? = nil, baseURL: URL? = nil) -> String {
         // CSP: no network, ever (§2). Inline style is the spike's own; everything else is denied.
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
-            + "<style>\(css)</style>\n" + renderBody(md, transcriptStart: transcriptStart)
+            + "<style>\(css)</style>\n" + renderBody(md, transcriptStart: transcriptStart, baseURL: baseURL)
     }
 
     // MARK: parsing helpers (spike-scoped; W1 ports MarkdownRender's full contract + fixtures)
+
+    /// Reverses esc() — the inline regexes run over ESCAPED text, so a captured URL must come back
+    /// to its real characters before URL parsing (or "&amp;" lands in the link and a crafted quote
+    /// sneaks past as a legal URL character). "&amp;" last, or the others un-escape twice.
+    private static func unesc(_ s: String) -> String {
+        s.replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
 
     private static func esc(_ s: String) -> String {
         // Quotes included: link/image destinations land inside href="…" attributes, and an
@@ -303,8 +316,8 @@ enum WebDetail {
 
     /// Meta values are art-directed like their labels: a bare URL keeps its link but shows
     /// "example.com/page", not the scheme (design round 2 — the last untouched string).
-    static func metaValue(_ s: String) -> String {
-        let html = inline(s)
+    static func metaValue(_ s: String, baseURL: URL? = nil) -> String {
+        let html = inline(s, baseURL: baseURL)
         guard let rx = try? NSRegularExpression(pattern: "(<a href=\"[^\"]+\">)https?://") else { return html }
         let ns = html as NSString
         return rx.stringByReplacingMatches(in: html, range: NSRange(location: 0, length: ns.length),
@@ -335,20 +348,22 @@ enum WebDetail {
     }
 
     /// Inline styling on an ESCAPED line: code span, [text](url), **bold**, *italic*, bare URL.
-    static func inline(_ s: String) -> String {
+    static func inline(_ s: String, baseURL: URL? = nil) -> String {
         // MarkdownRender's guard, same constant: pathological bracket floods backtrack
         // quadratically, and no real document has a 4k-char LINE that needs styling.
         guard s.count <= MarkdownRender.inlineLineCap else { return esc(s) }
         var t = esc(s)
         t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
         t = regex(t, #"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#) { m in
-            let scheme = URL(string: m[1])?.scheme
-            // Document CONTENT may only mint outward links. App events (macrec-seek/check) are the
-            // renderer's own to mint — a pasted [x](macrec-check://12) must stay plain text, or a
-            // crafted document could flip its own lines on a click (review P1).
-            switch webNavigationDecision(scheme: scheme, fileInAllowedRoot: true) {
-            case .allowLocal, .openExternally: return "<a href=\"\(m[1])\">\(m[0])</a>"
-            case .appEvent, .deny: return m[0]
+            // The SAME resolver the text view uses: scheme allowlist plus relative-to-the-document
+            // resolution (§4) — without it a summary's [recording](x.wav) died as plain text here
+            // while the text view opened it. Document CONTENT may still only mint OUTWARD links:
+            // app events are the renderer's own to mint, or a pasted [x](macrec-check://12) could
+            // flip the document's own lines on a click.
+            guard let url = MarkdownRender.resolveLink(unesc(m[1]), baseURL: baseURL) else { return m[0] }
+            switch webNavigationDecision(scheme: url.scheme, fileInAllowedRoot: false) {
+            case .openExternally: return "<a href=\"\(esc(url.absoluteString))\">\(m[0])</a>"
+            case .allowLocal, .appEvent, .deny: return m[0]
             }
         }
         t = regex(t, #"\*\*([^*]+)\*\*"#) { "<strong>\($0[0])</strong>" }
@@ -442,6 +457,7 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
     var onAppLink: ((URL) -> Void)?
     /// True once the current document finished loading — the snapshot composite waits on this.
     private(set) var isLoaded = false
+    private var current: WKNavigation?
 
     init() {
         super.init(frame: .zero, configuration: WKWebViewConfiguration())
@@ -452,12 +468,20 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
 
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("nib-less") }
 
-    func show(markdown: String, transcriptStart: Int? = nil) {
+    func show(markdown: String, transcriptStart: Int? = nil, baseURL: URL? = nil) {
         isLoaded = false
-        loadHTMLString(WebDetail.page(markdown, transcriptStart: transcriptStart), baseURL: nil)
+        // baseURL stays nil: the page must never resolve or fetch anything itself (§2). Document
+        // links are resolved to absolute URLs at RENDER time instead.
+        current = loadHTMLString(WebDetail.page(markdown, transcriptStart: transcriptStart,
+                                                baseURL: baseURL), baseURL: nil)
     }
 
-    func webView(_: WKWebView, didFinish _: WKNavigation!) { isLoaded = true }
+    /// Only the CURRENT navigation may declare the pane loaded — a fast Summary→Transcript flip
+    /// would otherwise let the old page's didFinish green-light a snapshot of stale content.
+    func webView(_: WKWebView, didFinish nav: WKNavigation!) {
+        guard nav === current else { return }
+        isLoaded = true
+    }
 
     func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

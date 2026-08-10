@@ -584,7 +584,6 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         // Library chrome hides wholesale outside its section; inside it, showEntry state rules.
         headBar.isHidden = !lib || selected == nil && standaloneURL == nil
         summaryBar.isHidden = headBar.isHidden
-        paneSeparator.isHidden = headBar.isHidden   // the seam belongs to the document chrome
         playerBar.isHidden = !lib || selected?.audioURL == nil
         applyDocSurface()
         if lib { applyHeaderActions() }
@@ -936,7 +935,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
                 // condition as the text path, feeding the same shared offset math.
                 let showingTranscript = docPicker.isHidden || docPicker.selectedSegment == 1
                 let start = (showingTranscript && e.audioURL != nil) ? libraryStartSeconds(e.time) : nil
-                detailWeb.show(markdown: text, transcriptStart: start)
+                detailWeb.show(markdown: text, transcriptStart: start, baseURL: url)
             } else {
                 // Seek links only on the TRANSCRIPT view of a row that has audio: the line stamps and
                 // the stem's start minute are both wall-clock, so their difference is the play offset.
@@ -963,6 +962,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     private func applyDocSurface() {
         let web = section == .library && selected.map { docSurfaceIsWeb(for: $0) } == true
         detailWeb.isHidden = !web
+        paneSeparator.isHidden = headBar.isHidden   // the seam belongs to the document chrome
         textView.enclosingScrollView?.isHidden = section != .library || web
     }
 
@@ -1680,7 +1680,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     private func rowForEntry(_ e: LibraryEntry) -> Int? {
         let n = outline.numberOfRows
-        for r in 0..<n where (outline.item(atRow: r) as? LibraryEntry)?.url == e.url { return r }
+        for r in 0..<n {
+            guard let row = outline.item(atRow: r) as? LibraryEntry else { continue }
+            if row.url == e.url, row.kind == e.kind { return r }
+        }
         return nil
     }
     func refreshForTest() { refresh() }   // exercises the real refresh path (empty-pane hint repaint)
@@ -1809,6 +1812,13 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     var deleteEnabledForTest: Bool { deleteBtn.isEnabled }   // #37: pinned — Delete's gating differs from Open/Reveal
     /// Which surface is showing — the selftest asserts the WIRING, not just the pure decision.
     var docSurfaceIsWebForTest: Bool { !detailWeb.isHidden }
+
+    /// Is the chrome→document seam drawn right now? (It must appear WITH the header strip.)
+    var paneSeamVisibleForTest: Bool { !paneSeparator.isHidden }
+
+    /// Fires the app-link callback the window installed on the webview — the seam a real click
+    /// crosses, so the bridge test proves the WIRING and not just the shared handler.
+    func fireAppLinkForTest(_ url: URL) { detailWeb.onAppLink?(url) }
 
     /// The in-window integration contract (critique round): fixed player-bar height, the shared
     /// 36pt content column, and a DRAWN chrome→document seam. Pinned so refactors can't silently

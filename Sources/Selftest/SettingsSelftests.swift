@@ -408,7 +408,9 @@ func settingsSelftests(_ check: (String, Bool) -> Void) {
     // allow, web/mail hand off to the system, everything else (incl. file outside roots) denies.
     check("webview: navigation decisions — local allow, external handoff, unknown deny",
           webNavigationDecision(scheme: "file", fileInAllowedRoot: true) == .allowLocal
-          && webNavigationDecision(scheme: "file", fileInAllowedRoot: false) == .deny
+          // A document's own file link is handed to the system — the text view's behavior. It used
+          // to render as an anchor the delegate then silently cancelled: a dead affordance.
+          && webNavigationDecision(scheme: "file", fileInAllowedRoot: false) == .openExternally
           && webNavigationDecision(scheme: "https", fileInAllowedRoot: false) == .openExternally
           && webNavigationDecision(scheme: "HTTP", fileInAllowedRoot: false) == .openExternally
           && webNavigationDecision(scheme: "mailto", fileInAllowedRoot: false) == .openExternally

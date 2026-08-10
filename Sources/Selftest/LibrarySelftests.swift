@@ -88,13 +88,20 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     ])])
     _ = LibraryWindow.shared.showSelectingForTest(bridgeFile)
     let bridgeWeb = LibraryWindow.shared.docSurfaceIsWebForTest
-    _ = LibraryWindow.shared.textView(NSTextView(), clickedOnLink: URL(string: "macrec-check://2")!, at: 0)
+    LibraryWindow.shared.fireAppLinkForTest(URL(string: "macrec-check://2")!)
     let bridgeFlipped = (try? String(contentsOf: bridgeFile, encoding: .utf8))?.contains("- [x] track me") == true
     let seekRouted = LibraryWindow.shared.textView(NSTextView(), clickedOnLink: URL(string: "macrec-seek:5")!, at: 0)
     let copyParity = LibraryWindow.shared.copyDocTextForTest == (try? String(contentsOf: bridgeFile, encoding: .utf8))
     check("webdetail: the web bridge flips the source checkbox; seek routes; Copy reads the file",
           bridgeWeb && bridgeFlipped && seekRouted && copyParity
               && LibraryWindow.shared.docSurfaceIsWebForTest)   // still web after the re-render
+    // The seam is chrome, not decoration: it must appear WITH the header strip on selection and
+    // leave with it — selecting out of an empty Library used to leave it behind (review).
+    LibraryWindow.shared.selectForTest(nil)
+    let seamHiddenEmpty = !LibraryWindow.shared.paneSeamVisibleForTest
+    _ = LibraryWindow.shared.showSelectingForTest(bridgeFile)
+    check("library: the chrome→document seam follows the header strip (empty → selected → empty)",
+          seamHiddenEmpty && LibraryWindow.shared.paneSeamVisibleForTest)
     try? FileManager.default.removeItem(at: bridgeFile)
     LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())   // restore the rich default
     // A target on disk but NOT indexed (orphaned summary / custom-named digest) renders IN-APP directly
@@ -555,12 +562,28 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("[x](macrec-check://12)").contains("<a href=\"macrec-check")
                   && !WebDetail.renderBody("[s](macrec-seek:9)").contains("<a href=\"macrec-seek")
                   && LibraryWindow.shared.paneLayoutContractForTest)
+    // §4 link contract, on the SHARED resolver: a relative link resolves against the document (a
+    // summary's [recording](x.wav) was dying as plain text here while the text view opened it), a
+    // file link hands off to the system rather than rendering a dead anchor, junk stays text.
+    let docBase = URL(fileURLWithPath: "/t/2026-03/doc.md")
+    check("webdetail: links resolve against the document, file hands off, junk stays plain",
+          WebDetail.renderBody("- [recording](../a/x.wav)\n- b: c", baseURL: docBase)
+              .contains("href=\"file:///t/a/x.wav\"")
+              && !WebDetail.renderBody("[a](../a/x.wav)").contains("<a ")          // no base → text
+              && !WebDetail.renderBody("[j](javascript:alert(1))", baseURL: docBase).contains("<a ")
+              && webNavigationDecision(scheme: "file", fileInAllowedRoot: false) == .openExternally
+              && webNavigationDecision(scheme: "file", fileInAllowedRoot: true) == .allowLocal)
         // W1 §2 pins: the CSP ships in every page, and a crafted link URL cannot break out of its
         // href attribute (quotes escape — the P0 the security pass caught).
-        check("webdetail: CSP meta ships and hostile link URLs stay inside their attribute",
+        check("webdetail: CSP meta ships and hostile link URLs never reach an href",
               WebDetail.page("x").contains("default-src 'none'")
+                  // A crafted quote can't break out of the href: URL parsing percent-encodes it
+                  // (observed: https://e/%22style=%22position:fixed%22).
                   && !WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("\"style=\"")
-                  && WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("&quot;"))
+                  && WebDetail.renderBody("[x](https://e/\"style=\"position:fixed\")").contains("%22")
+                  // ...and a legitimate "&" is escaped EXACTLY once (the regex reads escaped text,
+                  // so the captured URL is un-escaped before parsing and escaped once on the way in).
+                  && WebDetail.renderBody("[q](https://e/?a=1&b=2)").contains("href=\"https://e/?a=1&amp;b=2\""))
         check("webdetail: head metadata clusters, preamble chips, speakers get their column",
               WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("<dl class=\"meta\">")
                   && WebDetail.renderBody("# T\n\n> auto note\n\n- Time: 10:00\n- Docs: x\n\n## S").contains("class=\"note\"")
