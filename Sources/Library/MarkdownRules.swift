@@ -2,10 +2,8 @@ import Foundation
 
 // MARK: - the markdown contract, shared by the renderer and the exporters
 
-/// What the app agrees markdown MEANS — the caps and gates paid for by real incidents, plus the
-/// link allowlist. The attributed-string renderer that used to live here retired with W3
-/// (DESIGN-webview-ui.md §5): `WebDetail` renders documents now, and these rules are the one
-/// place both it and `TranscriptExport` read from, so the two can never drift apart.
+/// What the app agrees markdown MEANS — caps, the table gate, the link allowlist. The renderer
+/// and the exporters both read these, so they cannot drift apart.
 enum MarkdownRules {
     /// A preview, not an editor: past this many characters a document renders as plain text
     /// (styling a megabyte file beachballs the window; real documents are tens of KB).

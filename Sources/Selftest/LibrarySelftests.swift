@@ -71,7 +71,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     check("library: tray row opens the Library ON the summary AND the digest (in-app, not Finder)",
           LibraryWindow.shared.showSelectingForTest(wSum) == wSum      // transcript → its Summary
               && LibraryWindow.shared.showSelectingForTest(wDig) == wDig)   // digest → its own file (picker hidden)
-    // W2 WIRING, not just the pure decision: a transcript entry's BOTH document views land the
+    // WIRING, not just the pure decision: a transcript entry's BOTH document views land the
     // WEB surface; a digest lands the text surface (a routed-but-never-shown webview would pass
     // every pure check and ship a blank pane).
     _ = LibraryWindow.shared.showSelectingForTest(wSum)
@@ -84,7 +84,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
           webOnSummary && webOnTranscript && webOnDigest
               && LibraryWindow.shared.docHTMLForTest.contains("digest"))   // the doc really loaded
     for u in [wTx, wSum, wDig] { try? FileManager.default.removeItem(at: u) }
-    // W2 BRIDGE scenario: a checkbox click arriving from the WEB surface routes through the ONE
+    // Interaction scenario: a checkbox click arriving from the WEB surface routes through the ONE
     // shared handler, flips the SOURCE file, and the pane stays web after the re-render. The seek
     // arm is covered for ROUTING (no audio → handled quietly); audible seek is install-QA.
     let bridgeFile = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -606,10 +606,10 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && !WebDetail.renderBody("## S\n> quoted").contains("note")
                   && WebDetail.renderBody("[14:01:12] Me: hello").contains("<span class=\"who\">Me</span>")
                   && !WebDetail.renderBody("- just a sentence\n- another plain one").contains("<dl"))
-        check("webdetail: every document takes the web surface; an audio row has none (W3)",
-              libraryDocIsWebSurface(kind: .transcript)
-                  && libraryDocIsWebSurface(kind: .digest)
-                  && !libraryDocIsWebSurface(kind: .audio))   // no document — the plain message pane
+        check("library: every kind but audio has a document to render",
+              libraryRowHasDocument(kind: .transcript)
+                  && libraryRowHasDocument(kind: .digest)
+                  && !libraryRowHasDocument(kind: .audio))   // no document — the plain message pane
         check("webdetail: caps hold — megabyte docs go plain <pre>, bracket-flood lines skip styling",
               WebDetail.renderBody(String(repeating: "x", count: MarkdownRules.renderCap + 1)).hasPrefix("<pre>")
                   && !WebDetail.inline(String(repeating: "[", count: MarkdownRules.inlineLineCap + 1)).contains("<")

@@ -100,9 +100,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     private let textView = NSTextView()
     private let detailWeb = DetailWebView()
     private let paneSeparator = NSBox()
-    /// Which surface last received content. Visibility is derived from THIS, not from the
-    /// selection: an unreadable file writes a plain message, and deriving from the selection
-    /// showed the (stale) web pane over it — the error was invisible (review P0).
+    /// Which surface last received content. Visibility follows THIS, not the selection: an
+    /// unreadable file writes a plain message, and the pane must not keep showing the old one.
     private enum DocSurface { case web, plain }
     private var docSurface: DocSurface = .plain
     private let headerLabel = NSTextField(labelWithString: "")
@@ -435,6 +434,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         detailWeb.isHidden = true   // applyDocSurface() owns both surfaces' visibility
         // Web app-events reuse the SAME handler the text view's clicks go through — one decision.
         detailWeb.onAppLink = { [weak self] url in self?.handleDocumentLink(url) }
+        detailWeb.onOpenFailed = { [weak self] url in
+            self?.surfaceDocumentFailure("Couldn't open the link",
+                                         "No installed app opens \(url.absoluteString).")
+        }
 
         // Audio player bar — between the header and the document.
         playBtn.target = self
@@ -914,7 +917,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     private func loadDoc() {
         guard let e = selected, let url = currentDocURL() else { return }
-        if e.kind == .audio {   // no document to read — the player bar is the content
+        guard libraryRowHasDocument(kind: e.kind) else {   // the player bar is the content
             setPlainDoc("Audio-only recording (no transcript) — press ▶ to play, or Open it in your player.")
             return
         }
@@ -936,11 +939,6 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         }
         applyDocSurface()
         textView.scrollToBeginningOfDocument(nil)
-    }
-
-    /// The web surface owns every DOCUMENT (pure decision, selftested).
-    private func docSurfaceIsWeb(for e: LibraryEntry) -> Bool {
-        libraryDocIsWebSurface(kind: e.kind)
     }
 
     /// ONE visibility decision for the two document surfaces — every path that swaps sections or
@@ -1647,19 +1645,23 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     /// A failed click must be VISIBLE (silent-failure rule), not only logged.
     private func surfaceCheckboxFailure(_ msg: String) {
+        surfaceDocumentFailure("Couldn't toggle the checkbox", msg)
+    }
+
+    /// A document-surface action that could not happen says so where it was clicked.
+    private func surfaceDocumentFailure(_ title: String, _ msg: String) {
         checkboxFailureForTest = msg
         guard let win = window, win.isVisible else { return }
         let a = NSAlert()
         a.alertStyle = .warning
-        a.messageText = "Couldn't toggle the checkbox"
+        a.messageText = title
         a.informativeText = msg
         a.beginSheetModal(for: win, completionHandler: nil)
     }
 
     // Selection-driven state, readable by selftests: drive rows like a user, assert the derivation
     // (player bar visibility, lazy load, resets) without audible playback.
-    /// Selects the OUTLINE row too — the snapshot must show the quiet-gray selection next to the
-    /// pane, or every review PNG is blind to the selection treatment (in-window critique).
+    /// Selects the OUTLINE row too, so a snapshot shows the selection next to the pane.
     func selectForTest(_ e: LibraryEntry?) {
         showEntry(e)
         if let e, let row = rowForEntry(e) {
@@ -1812,9 +1814,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     /// crosses, so the bridge test proves the WIRING and not just the shared handler.
     func fireAppLinkForTest(_ url: URL) { detailWeb.onAppLink?(url) }
 
-    /// The in-window integration contract (critique round): fixed player-bar height, the shared
-    /// 36pt content column, and a DRAWN chrome→document seam. Pinned so refactors can't silently
-    /// drop what the pixel critics fixed.
+    /// The in-window layout contract: fixed player-bar height, the shared 36pt content column,
+    /// and a DRAWN chrome→document seam.
     var paneLayoutContractForTest: Bool {
         playerBar.constraints.contains { $0.firstAttribute == .height && $0.constant == 34 }
             && headBar.edgeInsets.left == 36 && summaryBar.edgeInsets.left == 36
@@ -1823,9 +1824,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             .contains { ($0 as? NSBox)?.boxType == .separator } == true
     }
 
-    /// Reads the TEXT surface, which after W3 holds only PLAIN messages (audio-only, unreadable
-    /// file, empty state) — "" whenever a document is showing, so a test can never "verify"
-    /// document content by reading the hidden text view.
+    /// The TEXT surface holds only PLAIN messages (audio-only, unreadable file, empty state) —
+    /// "" while a document shows, so a test can never read document content out of a hidden view.
     var docTextForTest: String { docSurfaceIsWebForTest ? "" : textView.string }
     var clockTextForTest: String { clockLabel.stringValue }
     var seekMaxForTest: Double { seekSlider.maxValue }

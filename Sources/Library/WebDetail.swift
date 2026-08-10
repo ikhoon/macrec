@@ -3,12 +3,8 @@ import WebKit
 
 // MARK: - the detail document as local HTML (DESIGN-webview-ui.md)
 
-// The Library's documents — transcripts, summaries, digests — render here, in a WKWebView fed
-// local HTML. The markdown contract these rules honor (caps, table gate, link allowlist) is
-// MarkdownRules, shared with the exporters so the two can never drift.
-
-/// Where a navigation may go. Pure — the WKNavigationDelegate just executes this verdict (#181-style
-/// selftested decision; the webview must NEVER touch the network, see DESIGN-webview-ui.md §2).
+/// Where a navigation may go. Pure — the delegate just executes the verdict. The webview must
+/// never touch the network (DESIGN-webview-ui.md §2).
 enum WebNavDecision: Equatable {
     case allowLocal      // file: inside the bundle or the user's data folders
     case openExternally  // hand to NSWorkspace (default browser / mail / obsidian)
@@ -348,7 +344,7 @@ enum WebDetail {
     static func inline(_ s: String, baseURL: URL? = nil) -> String {
         // The shared guard, same constant: pathological bracket floods backtrack
         // quadratically, and no real document has a 4k-char LINE that needs styling.
-        guard s.count <= MarkdownRules.inlineLineCap else { return esc(s) }
+        guard (s as NSString).length <= MarkdownRules.inlineLineCap else { return esc(s) }
         var t = esc(s)
         t = regex(t, #"`([^`]+)`"#) { "<code>\($0[0])</code>" }
         t = regex(t, #"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#) { m in
@@ -441,10 +437,9 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
     }
 }
 
-/// Which surface shows the current document — ONE decision for visibility and routing (the
-/// enablement-and-action rule): every DOCUMENT renders web — transcripts, their summaries and
-/// digests alike. An audio-only row has no document at all; it gets the plain message pane.
-func libraryDocIsWebSurface(kind: LibraryEntry.Kind) -> Bool {
+/// Does this row have a document to read? Everything that does renders web; an audio-only row
+/// has none and gets the plain message pane instead.
+func libraryRowHasDocument(kind: LibraryEntry.Kind) -> Bool {
     kind != .audio
 }
 
@@ -452,11 +447,12 @@ func libraryDocIsWebSurface(kind: LibraryEntry.Kind) -> Bool {
 final class DetailWebView: WKWebView, WKNavigationDelegate {
     /// seek/checkbox events minted by the renderer, handed back to the hosting window.
     var onAppLink: ((URL) -> Void)?
-    /// True once the current document finished loading — the snapshot composite waits on this.
+    /// A link no installed app would open — silence at the click is the bug this reports.
+    var onOpenFailed: ((URL) -> Void)?
+    /// True once the CURRENT navigation finished — the snapshot composite waits on this.
     private(set) var isLoaded = false
     private var current: WKNavigation?
-    /// What the window last handed this view — the selftest's window onto a re-render it cannot
-    /// read out of the (out-of-process) DOM.
+    /// What the window last handed this view — the DOM itself is out of process.
     private(set) var lastHTML = ""
 
     init() {
@@ -477,8 +473,7 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
                                                 baseURL: baseURL), baseURL: nil)
     }
 
-    /// Only the CURRENT navigation may declare the pane loaded — a fast Summary→Transcript flip
-    /// would otherwise let the old page's didFinish green-light a snapshot of stale content.
+    /// A fast Summary→Transcript flip must not let the old page's finish green-light a snapshot.
     func webView(_: WKWebView, didFinish nav: WKNavigation!) {
         guard nav === current else { return }
         isLoaded = true
@@ -492,7 +487,7 @@ final class DetailWebView: WKWebView, WKNavigationDelegate {
         case .allowLocal:
             decisionHandler(.allow)
         case .openExternally:
-            if let u = action.request.url { NSWorkspace.shared.open(u) }
+            if let u = action.request.url, !NSWorkspace.shared.open(u) { onOpenFailed?(u) }
             decisionHandler(.cancel)
         case .appEvent:
             if let u = action.request.url { onAppLink?(u) }

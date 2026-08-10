@@ -127,7 +127,7 @@ func runSettingsSnapshotSubcommand(_ args: [String]) -> Never {
 }
 
 /// The snapshot fixture document — exercises the whole markdown subset. Shared by
-/// library-snapshot and the W0 webview spike so both render the SAME content.
+/// library-snapshot and webview-spike so both render the SAME content.
 enum SnapshotFixture {
     static let md = """
 # project kickoff
@@ -219,8 +219,7 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
         NSApp.appearance = NSAppearance(named: name)
         let main = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode))
         LibraryWindow.shared.setScopeForTest(1)
-        // Select the digest so the Daily shot shows a DIGEST DOCUMENT — the scope filter clears the
-        // selection, and until W3 put digests on the web surface no shot had ever rendered one.
+        // The scope filter clears the selection — re-select so the Daily shot shows a digest.
         if let digest = sortedFixture.flatMap(\.entries).first(where: { $0.kind == .digest }) {
             LibraryWindow.shared.selectForTest(digest)
         }
@@ -231,7 +230,7 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
         LibraryWindow.shared.loadFixtureForTest(sortedFixture)
         LibraryWindow.shared.pickDocForTest(1)
         // The restore must leave a RENDERED detail — URL-exists alone would pass an empty pane.
-        if !LibraryWindow.shared.docSurfaceIsWebForTest { missing = true }   // transcript renders web (W2)
+        if !LibraryWindow.shared.docSurfaceIsWebForTest { missing = true }
         // The Live + Status sections, same both-modes contract (fixture data only).
         LibraryWindow.shared.switchSectionForTest(.live)
         LibraryWindow.shared.liveMirror(NSAttributedString(string: "10:00:01  Me    좋은 아침입니다.\n10:00:04  Them  회의 시작할까요?\n"))
@@ -269,9 +268,7 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
         let monthWide = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("month-wide"), size: NSSize(width: 1440, height: 760))
         let monthSmall = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("month-small"), size: NSSize(width: 720, height: 520))
         LibraryWindow.shared.setMonthModeForTest(false)
-        // The Summary WEB surface (W1): the sync window snapshot cannot paint an out-of-process
-        // WKWebView, so the surface renders through the SAME page pipeline in the offscreen
-        // harness — async, and blank-gated like every other shot.
+        // A second pass through the page pipeline, offscreen: same content, blank-gated.
         var webShot: [URL] = []
         var webPending = true
         let renderer = WebSpikeRenderer()
