@@ -74,22 +74,10 @@ func libraryRoots(transcripts: String, summaryOut: String, dailyOut: String, aud
 /// to be stock white/black beside it, which read as two products stapled at the divider. These are
 /// the same family, one step cooler, so the frame belongs to the page it holds.
 enum LibraryChrome {
-    static let panel = NSColor(name: nil) { a in
-        a.isDark ? NSColor(srgbRed: 0.13, green: 0.12, blue: 0.10, alpha: 1)
-            : NSColor(srgbRed: 0.976, green: 0.965, blue: 0.945, alpha: 1)
-    }
-    static let accent = NSColor(name: nil) { a in
-        a.isDark ? NSColor(srgbRed: 0.824, green: 0.627, blue: 0.333, alpha: 1)
-            : NSColor(srgbRed: 0.522, green: 0.376, blue: 0.122, alpha: 1)
-    }
-    /// Selection is the accent at a whisper — a fill you can read past, not a highlighter.
-    static let selection = NSColor(name: nil) { a in
-        accent.withAlphaComponent(a.isDark ? 0.26 : 0.16)
-    }
-}
-
-extension NSAppearance {
-    var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+    /// Selection reads as chosen without borrowing the document's accent: the amber belongs to the
+    /// page (links, checkboxes, headings), and a control surface that wears it stops reading as a
+    /// control surface. This is AppKit's own unemphasized token, drawn as a rounded pill.
+    static let selection = NSColor.unemphasizedSelectedContentBackgroundColor
 }
 
 final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NSOutlineViewDelegate,
@@ -359,6 +347,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         // calendar was the tell that the sidebar had been assembled rather than designed.
         leftScroll.drawsBackground = false
         outline.backgroundColor = .clear
+        outline.floatsGroupRows = true   // the day header stays put while its day scrolls
         // The calendar rides ABOVE the list in the left pane; its pick becomes the day filter.
         calendarView.onPick = { [weak self] day in
             guard let self else { return }
@@ -397,9 +386,21 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
         // The month grid lives in the LEFT pane too (hidden in List mode); clicking a chip fills the
         // shared RIGHT doc pane — a side panel, not a modal popover (user request).
+        let sidebar = NSVisualEffectView()
+        sidebar.material = .sidebar
+        sidebar.blendingMode = .behindWindow
+        sidebar.state = .followsWindowActiveState
         let left = NSStackView(views: [nav, calendarView, leftScroll, monthView])
         left.orientation = .vertical
         left.spacing = 0
+        left.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.addSubview(left)
+        NSLayoutConstraint.activate([
+            left.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            left.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            left.topAnchor.constraint(equalTo: sidebar.topAnchor),
+            left.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor),
+        ])
         for v in [nav, calendarView, leftScroll, monthView] {
             v.leadingAnchor.constraint(equalTo: left.leadingAnchor).isActive = true
             v.trailingAnchor.constraint(equalTo: left.trailingAnchor).isActive = true
@@ -534,7 +535,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         split.isVertical = true
         split.dividerStyle = .thin
         split.translatesAutoresizingMaskIntoConstraints = false
-        split.addArrangedSubview(left)
+        split.addArrangedSubview(sidebar)
         split.addArrangedSubview(right)
         // Classic (autoresizing) pane sizing, NOT autolayout — for BOTH panes: with anchored
         // arranged subviews the split view logged an ambiguous-layout warning and refused full
@@ -1952,6 +1953,16 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
                 }
                 let f = visibleRect(v)
                 if f.isEmpty { return }   // scrolled out of view — nothing to assert about overlap
+                // A table lays out its own rows, and a FLOATING group header sits over the rows it
+                // heads by design — overlap there is the feature, not the bug. Cells keep the
+                // collapse check above (a crushed cell is still a defect); only overlap is exempt.
+                var inTableRow = false
+                var a: NSView? = v
+                while let anc = a, anc !== content {
+                    if anc is NSTableRowView { inTableRow = true; break }
+                    a = anc.superview
+                }
+                if inTableRow { return }
                 for (on, of) in rects where of.intersects(f) && of.intersection(f).width > 8
                     && of.intersection(f).height > 8 {
                     issues.append("library: \(name) overlaps \(on)")
@@ -2009,7 +2020,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         let img = NSImage(size: bounds.size)
         img.lockFocus()
         win.effectiveAppearance.performAsCurrentDrawingAppearance {
-            LibraryChrome.panel.setFill()
+            NSColor.windowBackgroundColor.setFill()
             NSRect(origin: .zero, size: bounds.size).fill()
             if let ctx = NSGraphicsContext.current {
                 content.displayIgnoringOpacity(bounds, in: ctx)
