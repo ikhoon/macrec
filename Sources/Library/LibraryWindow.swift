@@ -70,6 +70,28 @@ func libraryRoots(transcripts: String, summaryOut: String, dailyOut: String, aud
 /// What got transcribed and summarized, by day — the tray menu shows only the LAST result, and
 /// answering "what did macrec catch today?" used to mean digging through Finder. Left: days and
 /// entries; right: the selected transcript/summary, with Open / Reveal for the real file.
+/// The window's own palette. The document pane is warm paper (WebDetail's tokens); the chrome used
+/// to be stock white/black beside it, which read as two products stapled at the divider. These are
+/// the same family, one step cooler, so the frame belongs to the page it holds.
+enum LibraryChrome {
+    static let panel = NSColor(name: nil) { a in
+        a.isDark ? NSColor(srgbRed: 0.13, green: 0.12, blue: 0.10, alpha: 1)
+            : NSColor(srgbRed: 0.976, green: 0.965, blue: 0.945, alpha: 1)
+    }
+    static let accent = NSColor(name: nil) { a in
+        a.isDark ? NSColor(srgbRed: 0.824, green: 0.627, blue: 0.333, alpha: 1)
+            : NSColor(srgbRed: 0.522, green: 0.376, blue: 0.122, alpha: 1)
+    }
+    /// Selection is the accent at a whisper — a fill you can read past, not a highlighter.
+    static let selection = NSColor(name: nil) { a in
+        accent.withAlphaComponent(a.isDark ? 0.26 : 0.16)
+    }
+}
+
+extension NSAppearance {
+    var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+}
+
 final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, NSOutlineViewDelegate,
     NSSplitViewDelegate, AVAudioPlayerDelegate, NSSearchFieldDelegate {
     static let shared = LibraryWindow()
@@ -333,6 +355,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         listScroll = leftScroll
         leftScroll.documentView = outline
         leftScroll.hasVerticalScroller = true
+        // The list is part of the panel, not a white sheet dropped into it — the seam under the
+        // calendar was the tell that the sidebar had been assembled rather than designed.
+        leftScroll.drawsBackground = false
+        outline.backgroundColor = .clear
         // The calendar rides ABOVE the list in the left pane; its pick becomes the day filter.
         calendarView.onPick = { [weak self] day in
             guard let self else { return }
@@ -572,7 +598,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             // never re-adapts, so a dynamic color froze to build-time appearance and showed a dark pill
             // in light mode. A 0.12 label alpha was also invisible in light, so the active section read
             // as unselected ("무반응"). This gray reads on both backgrounds; bold marks the active row.
-            b.layer?.backgroundColor = on ? NSColor.gray.withAlphaComponent(0.28).cgColor : nil
+            b.layer?.backgroundColor = on ? LibraryChrome.selection.cgColor : nil
             b.font = .systemFont(ofSize: 13, weight: on ? .semibold : .medium)
         }
         let lib = new == .library
@@ -1411,10 +1437,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     func outlineView(_ v: NSOutlineView, isGroupItem item: Any) -> Bool { item is LibraryDay }
     func outlineView(_ v: NSOutlineView, shouldSelectItem item: Any) -> Bool { item is LibraryEntry }
 
-    /// An entry row's cell: icon + one-line label + an always-visible trash button (user ask: the
-    /// delete affordance must be reachable from the LIST, not only the detail pane). The button is
-    /// subtle (borderless, template-tinted) so a hundred rows don't shout; `entry`/`owner` are
-    /// re-bound to the row's CURRENT entry on every reuse so a recycled cell can never delete a
+    /// An entry row's cell: icon + one-line label + a trash button that appears on HOVER (the
+    /// affordance must be reachable from the LIST, but a column of trash cans reads as a database
+    /// admin table, not a library — no Mac list shows destructive actions at rest). `entry`/`owner`
+    /// are re-bound to the row's CURRENT entry on every reuse so a recycled cell can never delete a
     /// stale one.
     final class LibraryEntryCell: NSTableCellView {
         let deleteBtn: NSButton = {
@@ -1443,7 +1469,23 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             super.init(frame: frame)
             deleteBtn.target = self
             deleteBtn.action = #selector(deleteTapped)
+            deleteBtn.alphaValue = 0
         }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: bounds,
+                                           options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                           owner: self))
+        }
+
+        override func mouseEntered(with _: NSEvent) { deleteBtn.animator().alphaValue = 1 }
+        override func mouseExited(with _: NSEvent) { deleteBtn.animator().alphaValue = 0 }
+
+        /// The snapshot harness has no pointer — without this every review PNG would be blind to
+        /// the control's existence.
+        func revealDeleteForTest() { deleteBtn.alphaValue = 1 }
 
         @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 
@@ -1462,6 +1504,14 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     final class MonoRowView: NSTableRowView {
         override var isEmphasized: Bool { get { false } set {} }   // AppKit re-sets it on focus; pin it
+
+        // Selection is the app's accent, quietly: stock gray read as "nothing chosen" next to a
+        // warm document, and the emphasized blue belongs to no palette here at all.
+        override func drawSelection(in dirtyRect: NSRect) {
+            guard selectionHighlightStyle != .none, isSelected else { return }
+            LibraryChrome.selection.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 6, yRadius: 6).fill()
+        }
     }
 
     func outlineView(_ v: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -1959,7 +2009,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         let img = NSImage(size: bounds.size)
         img.lockFocus()
         win.effectiveAppearance.performAsCurrentDrawingAppearance {
-            NSColor.windowBackgroundColor.setFill()
+            LibraryChrome.panel.setFill()
             NSRect(origin: .zero, size: bounds.size).fill()
             if let ctx = NSGraphicsContext.current {
                 content.displayIgnoringOpacity(bounds, in: ctx)
