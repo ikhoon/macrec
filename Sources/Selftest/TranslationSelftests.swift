@@ -107,6 +107,14 @@ func translationSelftests(_ check: (String, Bool) -> Void) {
           calendarNotesForTranscript("  agenda \n") == "agenda"
           && calendarNotesForTranscript("   \n ") == nil && calendarNotesForTranscript(nil) == nil
           && calendarNotesForTranscript(String(repeating: "a", count: 5000))!.count == 4001
+          // Invites arrive as HTML: the reader (and the summarizer) must get text, not tags. The
+          // shape below is what a real conferencing invite looks like — anchors, <br>, entities.
+          && calendarNotesForTranscript("Zoom : <a href=\"https://x.test/j/1?pwd=k\">https://x.test/j/1?pwd=k</a>"
+              + "<br>&lt;Agenda&gt;<br>plan &amp; review")
+          == "Zoom : https://x.test/j/1?pwd=k\n<Agenda>\nplan & review"
+          && flattenNoteHTML("<ul><li>one</li><li>two</li></ul>") == "\n- one\n- two"
+          && flattenNoteHTML("plain text, no tags") == "plain text, no tags"
+          && flattenNoteHTML("<a href=\"https://x.test/\"></a>").isEmpty
           && calendarNotesForTranscript(String(repeating: "a", count: 5000))!.hasSuffix("…"))
     check("transcript l10n: failure + unknown lang fallback",
           TranscriptL10n.forLanguage("ko").failureNote(model: "m").contains("전사 실패")
