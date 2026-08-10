@@ -551,7 +551,10 @@ func pipelineSelftests(_ check: (String, Bool) -> Void) {
                                        outPath: "/d/2026-07/x.md") ?? ""
     check("digest: invocation cats inputs into the runner; H1 = file name; promote on success",
           digCmd.hasPrefix("mkdir -p '/d/2026-07' && cat '/s/a.md' '/s/b'\\''s.md' | claude --safe-mode -p 'P' > '/d/2026-07/x.md.partial'")
-          && digCmd.contains("&& { printf '# %s\\n\\n' 'x'; cat '/d/2026-07/x.md.partial'; }")
+          // The title is CONDITIONAL: a runner that wrote its own H1 keeps it (two stacked titles
+          // is what a real note looked like), and a leading blank line can't hide one.
+          && digCmd.contains("&& { awk 'NF{print;exit}' '/d/2026-07/x.md.partial' | grep -q '^# '"
+              + " || printf '# %s\\n\\n' 'x'; cat '/d/2026-07/x.md.partial'; }")
           && digCmd.contains("&& mv '/d/2026-07/x.md.partial2' '/d/2026-07/x.md'")
           && dailyDigestInvocation(runner: .claude, prompt: "P", inputs: [], outPath: "/d/x.md") == nil)
     // Tail-scheduler decision — both timing regressions ("not real-time" = timer wait,

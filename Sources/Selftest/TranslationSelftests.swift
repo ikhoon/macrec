@@ -126,7 +126,8 @@ func translationSelftests(_ check: (String, Bool) -> Void) {
     let sumCmd = inv(.summary, .claude) ?? ""
     check("post-process: claude summary template (mkdir + runner → .partial, H1 composed on success)",
           sumCmd.hasPrefix("mkdir -p '/t' && claude --safe-mode -p 'P' < '/t/a b'\\''s.md' > '/t/a b'\\''s-sum.md.partial'")
-          && sumCmd.contains("&& { printf '# %s\\n\\n' 'a b'\\''s-sum'; cat '/t/a b'\\''s-sum.md.partial'; }")
+          && sumCmd.contains("&& { awk 'NF{print;exit}' '/t/a b'\\''s-sum.md.partial' | grep -q '^# '"
+              + " || printf '# %s\\n\\n' 'a b'\\''s-sum'; cat '/t/a b'\\''s-sum.md.partial'; }")
           && sumCmd.contains("&& mv '/t/a b'\\''s-sum.md.partial2' '/t/a b'\\''s-sum.md'")
           && sumCmd.hasSuffix("&& rm -f '/t/a b'\\''s-sum.md.partial'"))
     check("post-process: gemini summary template",

@@ -395,6 +395,9 @@ func runIconSnapshotSubcommand(_ args: [String]) -> Never {
 @MainActor
 func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
     let dir = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/macrec-webview-spike")
+    // An optional document renders INSTEAD of the fixture: the design has to hold on real notes,
+    // whose shape (heading-heavy, long unwrapped prose, no tables) the fixture does not have.
+    let ownDoc = args.count > 2 ? try? String(contentsOfFile: args[2], encoding: .utf8) : nil
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -415,7 +418,7 @@ func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
         print("webview-spike: \(name) ✓")
     }
     // THREE widths per appearance: a single size hid real breakage on the month grid once.
-    let html = WebDetail.page(SnapshotFixture.md)
+    let html = WebDetail.page(ownDoc ?? SnapshotFixture.md)
     try? html.write(to: dir.appendingPathComponent("detail.html"), atomically: true, encoding: .utf8)
     var renderers: [WebSpikeRenderer] = []   // keep them alive until their callbacks fire
     for width in [560, 840, 1280] {
