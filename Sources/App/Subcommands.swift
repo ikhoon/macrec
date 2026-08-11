@@ -469,3 +469,48 @@ func runWebviewSpikeSubcommand(_ args: [String]) -> Never {
     print(failed ? "webview-spike: FAILED" : "webview-spike: \(saved) shots → \(dir.path)")
     exit(failed ? 1 : 0)
 }
+
+/// web-window <dir> — render the NEW web window offscreen at real window sizes.
+///
+/// The whole point of the rewrite is that a design can be looked at before it is believed, so this
+/// renders the actual page the app will show — same builder, same CSS — over fixture data. Fixture
+/// only: a shot must never carry a real meeting name.
+@MainActor
+func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
+    let dir = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/macrec-web-window")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let days = libraryFixtureDays()
+    let picked = days.flatMap(\.entries).first { $0.kind == .transcript && $0.summaryURL != nil }
+    let body = WebDetail.renderBody(SnapshotFixture.md, transcriptStart: 14 * 3600)
+    let html = WebChrome.libraryPage(days: days, selected: picked, body: body,
+                                     today: "2026-03-02", yesterday: "2026-03-01",
+                                     capture: ("녹음 중 · 마이크 40%", "ok"))
+    try? html.write(to: dir.appendingPathComponent("window.html"), atomically: true, encoding: .utf8)
+    var pending = 0, saved = 0, failed = false
+    var keep: [WebSpikeRenderer] = []
+    for (label, size) in [("default", NSSize(width: 1320, height: 860)),
+                          ("small", NSSize(width: 900, height: 560))]
+    {
+        pending += 1
+        let r = WebSpikeRenderer()
+        keep.append(r)
+        r.render(html: html, size: size, appearance: .darkAqua) { img in
+            defer { pending -= 1 }
+            guard let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  !snapshotIsBlank(rep), let png = rep.representation(using: .png, properties: [:])
+            else {
+                print("web-window: \(label) BLANK or FAILED")   // a blank PNG would "verify" any bug
+                failed = true
+                return
+            }
+            try? png.write(to: dir.appendingPathComponent("\(label).png"))
+            saved += 1
+            print("web-window: \(label) ✓")
+        }
+    }
+    let deadline = Date().addingTimeInterval(20)
+    while pending > 0, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1)) }
+    print(failed || saved == 0 ? "web-window: FAILED" : "web-window: \(saved) shots → \(dir.path)")
+    exit(failed || saved == 0 ? 1 : 0)
+}
