@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import WebKit
 import Foundation
 
 // MARK: - diagnostic / test-kit subcommands (bodies moved verbatim out of App.main)
@@ -537,4 +538,76 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     while pending > 0, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1)) }
     print(failed || saved == 0 ? "web-window: FAILED" : "web-window: \(saved) shots → \(dir.path)")
     exit(failed || saved == 0 ? 1 : 0)
+}
+
+/// web-click — 실제 WKWebView에 페이지를 싣고 JS로 진짜 클릭을 일으켜, 델리게이트가 이벤트를
+/// 돌려주는지 본다.
+///
+/// 셀프테스트는 URL→이벤트 매핑만 본다. 그건 "우리가 만든 문자열을 우리가 해석한다"는 확인이지
+/// 링크가 실제로 눌리는지, 스킴이 살아서 네비게이션까지 오는지는 말해주지 않는다. 이 앱에서 반복된
+/// 결함이 "눌러도 아무 일 없음"이므로, 그 한 칸을 실제로 건넌다.
+@MainActor
+func runWebClickSubcommand(_ args: [String]) -> Never {
+    _ = args
+    NSApplication.shared.setActivationPolicy(.accessory)
+    let days = libraryFixtureDays()
+    let html = WebChrome.libraryPage(days: days, selectedKey: nil, body: nil,
+                                     today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
+    let probe = ClickProbe()
+    // 각 컨트롤을 CSS 선택자로 집어 실제 click()을 부른다.
+    let targets: [(String, String)] = [
+        ("행", ".row"),
+        ("레일", ".nav:not(.on)"),
+        ("목록/월", ".seg a:not(.on)"),
+        ("요약만", ".chip"),
+    ]
+    probe.run(html: html, targets: targets)
+    exit(probe.failed ? 1 : 0)
+}
+
+/// 오프스크린 웹뷰 + 델리게이트. 창을 띄우지 않고도 네비게이션 정책까지 실제로 탄다.
+@MainActor
+final class ClickProbe: NSObject, WKNavigationDelegate {
+    private let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                                configuration: WKWebViewConfiguration())
+    private var got: WebEvent?
+    private var loaded = false
+    var failed = false
+
+    func run(html: String, targets: [(String, String)]) {
+        web.navigationDelegate = self
+        web.loadHTMLString(html, baseURL: nil)
+        pump { self.loaded }
+        guard loaded else { print("web-click: 페이지가 실리지 않았다"); failed = true; return }
+        for (name, selector) in targets {
+            got = nil
+            web.evaluateJavaScript("document.querySelector('\(selector)')?.click(); 1", completionHandler: nil)
+            pump { self.got != nil }
+            if let e = got {
+                print("web-click: \(name) ✓ \(e)")
+            } else {
+                print("web-click: \(name) ✗ 클릭이 이벤트로 돌아오지 않음 (\(selector))")
+                failed = true
+            }
+        }
+        print(failed ? "web-click: FAILED" : "web-click: 모든 컨트롤이 이벤트를 돌려준다")
+    }
+
+    private func pump(_ done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(6)
+        while !done(), Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.03))
+        }
+    }
+
+    func webView(_: WKWebView, didFinish _: WKNavigation!) { loaded = true }
+
+    func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void)
+    {
+        guard let url = action.request.url else { return decisionHandler(.cancel) }
+        if url.scheme == "about" { return decisionHandler(.allow) }
+        got = webEvent(url)
+        decisionHandler(.cancel)
+    }
 }

@@ -57,12 +57,12 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         // 안 생긴다. redraw 여부까지 여기서 답한다 — 부르는 쪽이 판단하면 갈라진다.
         do {
             var st = WebLibraryState()
-            st.selectedKey = "2026-03-02#1"
+            st.selectedKey = "2026-03-02~1"
             // 목록의 줄을 누르는 것은 라이브러리로 가겠다는 뜻이다(Status에서 눌러도).
             var away = st; away.section = "status"
-            let opened = applyWebEvent(.open(rowKey: "2026-03-02#2"), to: away)
+            let opened = applyWebEvent(.open(rowKey: "2026-03-02~2"), to: away)
             check("웹 상태: 줄을 열면 선택이 옮겨가고 라이브러리로 돌아온다",
-                  opened.state.selectedKey == "2026-03-02#2" && opened.state.section == "library"
+                  opened.state.selectedKey == "2026-03-02~2" && opened.state.section == "library"
                       && opened.redraw)
             // 요약만 필터가 걸리면 고른 줄이 목록에서 사라질 수 있다 — 사라진 줄을 고른 채로 두면
             // 오른쪽에 목록에 없는 문서가 남는다.
@@ -77,7 +77,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         // 페이지가 보낼 수 있는 것만 앱에 도달한다. 모르는 주소가 통과하면 조용히 아무 일도
         // 안 하는 링크가 되고, 그게 이 앱에서 반복된 결함이다.
         check("웹 이벤트: 아는 주소만 이벤트가 되고 나머지는 통과하지 못한다",
-              webEvent(URL(string: "macrec-open:2026-03-02#1")!) == .open(rowKey: "2026-03-02#1")
+              webEvent(URL(string: "macrec-open:2026-03-02~1")!) == .open(rowKey: "2026-03-02~1")
                   && webEvent(URL(string: "macrec-go:status")!) == .go(section: "status")
                   && webEvent(URL(string: "macrec-view:month")!) == .view(month: true)
                   && webEvent(URL(string: "macrec-scope:digest")!) == .scope(digestOnly: true)

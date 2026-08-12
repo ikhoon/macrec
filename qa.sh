@@ -425,6 +425,24 @@ s11() {
   fi
 }
 
+# ---- s13 — 웹 창의 클릭이 실제로 앱까지 온다 (설치된 바이너리, 진짜 WKWebView) -----------------
+# 셀프테스트는 URL→이벤트 매핑만 본다. 그건 "우리가 만든 문자열을 우리가 해석한다"는 확인이지,
+# 링크가 눌리는지 스킴이 네비게이션까지 살아 오는지는 말해주지 않는다. 이 앱에서 반복된 결함이
+# "눌러도 아무 일 없음"이라 그 한 칸을 실제로 건넌다 — 실제로 행 키의 '#'가 %23으로 깨지는 것을
+# 이 검사가 잡았고, 셀프테스트는 통과하고 있었다.
+s13() {
+  print -r -- "s13: 웹 창 클릭 왕복 (행/레일/보기/필터)"
+  local bin="/Applications/macrec.app/Contents/MacOS/macrec"
+  [[ -x "$bin" ]] || bin="./macrec-stage.app/Contents/MacOS/macrec"
+  if [[ ! -x "$bin" ]]; then skip "s13: macrec 바이너리 없음"; return; fi
+  local out; out=$("$bin" web-click 2>&1)
+  if print -r -- "$out" | grep -q "모든 컨트롤이 이벤트를 돌려준다"; then
+    pass "s13: 네 컨트롤이 모두 이벤트로 돌아온다"
+  else
+    fail "s13: 클릭이 이벤트로 오지 않는다 — $(print -r -- "$out" | grep '✗' | tr '\n' ' ')"
+  fi
+}
+
 # ---- s12 — elog timestamps (#181): the launchd-run engine writes stamped lines ---------------------
 s12() {
   print -r -- "s12: engine log lines carry a date-time stamp (installed binary, real launchd log)"
@@ -447,7 +465,7 @@ s12() {
 }
 
 print -r -- "macrec QA (tier 2) — scratch: $SCRATCH"
-if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; s12; else for s in "$@"; do "$s"; done; fi
+if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; s12; s13; else for s in "$@"; do "$s"; done; fi
 print -r -- ""
 print -r -- "qa: $PASS passed, $FAIL failed, $SKIP skipped"
 [[ $FAIL -eq 0 ]] || exit 1

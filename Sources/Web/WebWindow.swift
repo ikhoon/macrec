@@ -141,7 +141,7 @@ extension WebWindow {
 
     /// 자리로 지목한 줄을 찾는다. 없으면 nil — 필터가 바뀌어 사라진 줄을 계속 그리지 않는다.
     private func entry(for key: String?, in days: [LibraryDay]) -> LibraryEntry? {
-        guard let key, let hash = key.firstIndex(of: "#"),
+        guard let key, let hash = key.lastIndex(of: "~"),
               let i = Int(key[key.index(after: hash)...]) else { return nil }
         let day = String(key[key.startIndex..<hash])
         guard let d = days.first(where: { $0.day == day }), i < d.entries.count else { return nil }

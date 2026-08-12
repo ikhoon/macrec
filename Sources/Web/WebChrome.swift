@@ -261,7 +261,9 @@ extension WebChrome {
     /// 행의 신원은 URL이 아니라 자리(`날짜#순번`)다. 한 파일이 두 행에 걸릴 수 있어서 — 픽스처에서
     /// 실제로 세 행이 한꺼번에 선택돼 보였고, 실제 데이터에서도 요약과 트랜스크립트가 같은 파일을
     /// 가리키면 같은 일이 난다. 자리는 겹치지 않는다.
-    static func rowKey(day: String, index: Int) -> String { "\(day)#\(index)" }
+    /// 구분자는 `~`다. `#`은 URL에서 프래그먼트 구분자라 스킴을 타고 오면서 `%23`으로 바뀌고,
+    /// 그러면 자리를 못 찾아 문서가 빈 채로 남는다 — 클릭 프로브가 잡은 실제 결함이다.
+    static func rowKey(day: String, index: Int) -> String { "\(day)~\(index)" }
 
     static func listRows(_ days: [LibraryDay], selectedKey: String?, today: String, yesterday: String) -> String {
         guard !days.isEmpty else { return "<div class=\"listempty\">아직 아무것도 없습니다.<br>회의가 녹음되면 여기에 쌓입니다.</div>" }

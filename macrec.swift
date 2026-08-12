@@ -1417,6 +1417,7 @@ public enum App {
         if args.first == "tap-probe" { runTapProbeSubcommand(args) }
         if args.first == "webview-spike" { runWebviewSpikeSubcommand(args) }
         if args.first == "web-window" { runWebWindowSnapshotSubcommand(args) }
+        if args.first == "web-click" { runWebClickSubcommand(args) }
         if args.first == "sweep" { runSweepSubcommand(args) }
         if args.first == "settings-snapshot" { runSettingsSnapshotSubcommand(args) }
         if args.first == "library-snapshot" { runLibrarySnapshotSubcommand(args) }
