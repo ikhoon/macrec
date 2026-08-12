@@ -481,7 +481,7 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     NSApplication.shared.setActivationPolicy(.accessory)
     let days = libraryFixtureDays()
-    let picked = days.flatMap(\.entries).first { $0.kind == .transcript && $0.summaryURL != nil }
+    // 첫날의 두 번째 행(킥오프)을 고른 상태로 — 자리로 지목한다.
     // 두 화면 다 — 목록의 문서는 악보 트랜스크립트, 그리고 다이제스트는 공간안.
     let body = WebChrome.scoreHTML(SnapshotFixture.md, startSeconds: 14 * 3600,
                                    elapsed: true, showSilence: true)
@@ -502,10 +502,10 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
               "speech":[{"speaker":"나","seconds":4380},{"speaker":"상대","seconds":7140}]}}
     """
     let digest = parseDigestSidecar(sidecar).map { WebChrome.digestSpaceHTML($0) } ?? "<p>사이드카 파싱 실패</p>"
-    let html = WebChrome.libraryPage(days: days, selected: picked, body: body,
+    let html = WebChrome.libraryPage(days: days, selectedKey: WebChrome.rowKey(day: days[0].day, index: 1), body: body,
                                      today: "2026-03-02", yesterday: "2026-03-01",
                                      capture: ("녹음 중 · 마이크 40%", "ok"))
-    let dhtml = WebChrome.libraryPage(days: days, selected: days.flatMap(\.entries).first { $0.kind == .digest },
+    let dhtml = WebChrome.libraryPage(days: days, selectedKey: WebChrome.rowKey(day: days[0].day, index: 0),
                                       body: digest, today: "2026-03-02", yesterday: "2026-03-01",
                                       capture: ("녹음 중 · 마이크 40%", "ok"))
     try? html.write(to: dir.appendingPathComponent("window.html"), atomically: true, encoding: .utf8)

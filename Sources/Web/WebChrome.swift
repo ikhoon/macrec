@@ -61,13 +61,17 @@ enum WebChrome {
     .chip:hover{border-color:#3E3E46;color:var(--tm)}
     .chip.on{background:var(--sigbg);border-color:var(--sigbg);color:var(--sig);font-weight:600}
     .rows{overflow-y:auto;flex:1;min-height:0;padding-bottom:12px}
-    .day{font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.1em;
-         padding:15px 17px 7px;color:var(--dim);position:sticky;top:0;background:var(--bg)}
-    .row{display:flex;align-items:baseline;gap:10px;padding:7px 17px;min-width:0;cursor:default;
+    .day{font:600 11px/1 -apple-system,sans-serif;letter-spacing:.02em;
+         padding:18px 17px 8px;color:var(--dim);position:sticky;top:0;background:var(--bg)}
+    .row{display:flex;align-items:baseline;gap:11px;padding:9px 17px;min-width:0;cursor:default;
          border-left:2px solid transparent}
+    .row .n{font-size:13.5px}
     .row:hover{background:#1D1D21}
-    .row .t{color:var(--tm);font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
-            font-variant-numeric:tabular-nums;flex:none}
+    .row .t{color:var(--dim);font:11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
+            font-variant-numeric:tabular-nums;flex:none;width:34px;text-align:right}
+    .row .t b{font-size:14.5px;font-weight:500;color:var(--tm)}
+    .row .t i{font-style:normal;color:#5A5A64;margin:0 .5px}
+    .row .t.empty{visibility:hidden}
     .row .n{color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .row.on{background:var(--sel);border-left-color:var(--sig)}
     .row.on .n{color:var(--tx)} .row.on .t{color:var(--sig)}
@@ -254,23 +258,37 @@ enum WebChrome {
 extension WebChrome {
     /// One day band and its rows. The time takes tabular figures and drops to the label brightness so
     /// the TITLE is what you scan — looking for a meeting means looking for its name.
-    static func listRows(_ days: [LibraryDay], selected: URL?, today: String, yesterday: String) -> String {
+    /// 행의 신원은 URL이 아니라 자리(`날짜#순번`)다. 한 파일이 두 행에 걸릴 수 있어서 — 픽스처에서
+    /// 실제로 세 행이 한꺼번에 선택돼 보였고, 실제 데이터에서도 요약과 트랜스크립트가 같은 파일을
+    /// 가리키면 같은 일이 난다. 자리는 겹치지 않는다.
+    static func rowKey(day: String, index: Int) -> String { "\(day)#\(index)" }
+
+    static func listRows(_ days: [LibraryDay], selectedKey: String?, today: String, yesterday: String) -> String {
         guard !days.isEmpty else { return "<div class=\"empty\">아직 아무것도 없습니다.<br>회의가 녹음되면 여기에 쌓입니다.</div>" }
         var out = "<div class=\"rows\">"
         for day in days {
-            out += "<div class=\"day\">" + esc(libraryDayLabel(day: day.day, today: today, yesterday: yesterday)) + "</div>"
-            for e in day.entries {
+            out += "<div class=\"day\">" + esc(dayHeadline(day.day, today: today, yesterday: yesterday)) + "</div>"
+            for (i, e) in day.entries.enumerated() {
                 let spec = libraryRowSpec(e)
-                let on = selected == e.url ? " on" : ""
-                let time = e.time ?? "—"
-                // The row's own title, not the spec text: the spec prefixes the time, which now has
-                // its own column.
+                let key = rowKey(day: day.day, index: i)
+                let on = selectedKey == key ? " on" : ""
                 let name = e.kind == .digest ? "일간 다이제스트" : (e.title ?? "(제목 없음)")
-                out += "<a class=\"row\(on)\" href=\"macrec-open:\(esc(e.url.absoluteString))\" title=\"\(esc(spec.text))\">"
-                    + "<span class=\"t\">\(esc(time))</span><span class=\"n\">\(esc(name))</span></a>"
+                out += "<a class=\"row\(on)\" href=\"macrec-open:\(esc(key))\" title=\"\(esc(spec.text))\">"
+                    + rowTime(e.time) + "<span class=\"n\">\(esc(name))</span></a>"
             }
         }
         return out + "</div>"
+    }
+
+    /// 시(時)는 크게, 분은 낮춰서. 세로로 쌓였을 때 "몇 시대에 뭐가 있었나"가 먼저 읽힌다.
+    /// 시각이 없는 행(다이제스트)은 자리만 지키고 비운다 — "—"를 넣으면 없는 값이 읽을 거리가 된다.
+    static func rowTime(_ time: String?) -> String {
+        guard let time, time.count >= 4, let colon = time.firstIndex(of: ":") else {
+            return "<span class=\"t empty\"><b>00</b><i>:</i>00</span>"
+        }
+        let h = String(time[time.startIndex..<colon])
+        let m = String(time[time.index(after: colon)...])
+        return "<span class=\"t\"><b>\(esc(h))</b><i>:</i>\(esc(m))</span>"
     }
 
     /// A fixed 34pt strip at the top of every column is the window's drag region — the title bar is
@@ -286,7 +304,7 @@ extension WebChrome {
     }
 
     /// The whole window for a Library selection. `body` is already-rendered document HTML.
-    static func libraryPage(days: [LibraryDay], selected: LibraryEntry?, body: String?,
+    static func libraryPage(days: [LibraryDay], selectedKey: String?, body: String?,
                             today: String, yesterday: String,
                             capture: (title: String, level: String)?,
                             monthMode: Bool = false, digestOnly: Bool = false) -> String
@@ -294,7 +312,7 @@ extension WebChrome {
         let doc = body ?? "<div class=\"blank\">왼쪽에서 하나 고르세요.</div>"
         return page(rail: rail(section: "library", capture: capture),
                     list: listHeader(monthMode: monthMode, digestOnly: digestOnly)
-                        + listRows(days, selected: selected?.url, today: today, yesterday: yesterday),
+                        + listRows(days, selectedKey: selectedKey, today: today, yesterday: yesterday),
                     doc: doc)
     }
 }
