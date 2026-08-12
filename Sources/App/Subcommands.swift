@@ -482,20 +482,44 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     NSApplication.shared.setActivationPolicy(.accessory)
     let days = libraryFixtureDays()
     let picked = days.flatMap(\.entries).first { $0.kind == .transcript && $0.summaryURL != nil }
-    let body = WebDetail.renderBody(SnapshotFixture.md, transcriptStart: 14 * 3600)
+    // 두 화면 다 — 목록의 문서는 악보 트랜스크립트, 그리고 다이제스트는 공간안.
+    let body = WebChrome.scoreHTML(SnapshotFixture.md, startSeconds: 14 * 3600,
+                                   elapsed: true, showSilence: true)
+    let sidecar = """
+    {"date":"2026-03-02",
+     "decisions":[{"text":"증분 1을 먼저 배포하고, 다듬기는 그다음으로 미룬다.","meeting":"프로젝트 킥오프"},
+                  {"text":"트레이 메뉴는 유지하고 데스크톱 창은 그 위에 얹는다.","meeting":"프로젝트 킥오프"},
+                  {"text":"배포는 이번 주 목요일로 잡는다.","meeting":"데일리 스탠드업"}],
+     "actionItems":[{"text":"배포 계획 초안 작성","owner":"alex","done":false},
+                    {"text":"후속 미팅 잡기","owner":"sam","done":true},
+                    {"text":"스키마 검토 요청","owner":"나","done":false}],
+     "facts":{"recordedSeconds":11520,
+              "meetings":[{"title":"오케스트레이션 개발 워크숍","startSeconds":32400,"seconds":2520},
+                          {"title":"데일리 스탠드업","startSeconds":37800,"seconds":1020},
+                          {"title":"프로젝트 킥오프","startSeconds":50400,"seconds":3600},
+                          {"title":"(제목 없음)","startSeconds":57600,"seconds":840},
+                          {"title":"1:1","startSeconds":64320,"seconds":1740}],
+              "speech":[{"speaker":"나","seconds":4380},{"speaker":"상대","seconds":7140}]}}
+    """
+    let digest = parseDigestSidecar(sidecar).map { WebChrome.digestSpaceHTML($0) } ?? "<p>사이드카 파싱 실패</p>"
     let html = WebChrome.libraryPage(days: days, selected: picked, body: body,
                                      today: "2026-03-02", yesterday: "2026-03-01",
                                      capture: ("녹음 중 · 마이크 40%", "ok"))
+    let dhtml = WebChrome.libraryPage(days: days, selected: days.flatMap(\.entries).first { $0.kind == .digest },
+                                      body: digest, today: "2026-03-02", yesterday: "2026-03-01",
+                                      capture: ("녹음 중 · 마이크 40%", "ok"))
     try? html.write(to: dir.appendingPathComponent("window.html"), atomically: true, encoding: .utf8)
+    try? dhtml.write(to: dir.appendingPathComponent("digest.html"), atomically: true, encoding: .utf8)
     var pending = 0, saved = 0, failed = false
     var keep: [WebSpikeRenderer] = []
-    for (label, size) in [("default", NSSize(width: 1320, height: 860)),
-                          ("small", NSSize(width: 900, height: 560))]
+    for (label, size, page) in [("default", NSSize(width: 1320, height: 860), html),
+                                ("small", NSSize(width: 900, height: 560), html),
+                                ("digest", NSSize(width: 1320, height: 900), dhtml)]
     {
         pending += 1
         let r = WebSpikeRenderer()
         keep.append(r)
-        r.render(html: html, size: size, appearance: .darkAqua) { img in
+        r.render(html: page, size: size, appearance: .darkAqua) { img in
             defer { pending -= 1 }
             guard let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
                   !snapshotIsBlank(rep), let png = rep.representation(using: .png, properties: [:])

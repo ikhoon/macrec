@@ -1,0 +1,214 @@
+import Foundation
+
+// MARK: - 다이제스트와 트랜스크립트를 공간으로 그린다 (DESIGN-web-window.md §6)
+
+/// 사이드카에서 읽은 하루. `facts`는 앱이 잰 숫자, 나머지는 러너가 읽은 의미다.
+struct DigestModel: Equatable {
+    struct Meeting: Equatable { var title: String; var startSeconds: Int; var seconds: Int }
+    struct Decision: Equatable { var text: String; var meeting: String }
+    struct Task: Equatable { var text: String; var owner: String; var done: Bool }
+    var date = ""
+    var meetings: [Meeting] = []
+    var decisions: [Decision] = []
+    var tasks: [Task] = []
+    var speech: [(who: String, seconds: Int)] = []
+    var recordedSeconds = 0
+
+    static func == (a: DigestModel, b: DigestModel) -> Bool {
+        a.date == b.date && a.meetings == b.meetings && a.decisions == b.decisions
+            && a.tasks == b.tasks && a.recordedSeconds == b.recordedSeconds
+            && a.speech.map(\.who) == b.speech.map(\.who) && a.speech.map(\.seconds) == b.speech.map(\.seconds)
+    }
+}
+
+/// 사이드카 JSON → 모델. 없는 키는 빈 값이지 실패가 아니다 — 러너가 아무 결정도 못 찾은 날은
+/// 정상이고, 그런 날 화면이 통째로 비면 안 된다. 파싱 자체가 안 되면 nil.
+func parseDigestSidecar(_ json: String) -> DigestModel? {
+    guard let data = json.data(using: .utf8),
+          let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    var m = DigestModel()
+    m.date = o["date"] as? String ?? ""
+    m.decisions = ((o["decisions"] as? [[String: Any]]) ?? []).compactMap {
+        guard let t = $0["text"] as? String, !t.isEmpty else { return nil }
+        return .init(text: t, meeting: $0["meeting"] as? String ?? "")
+    }
+    m.tasks = ((o["actionItems"] as? [[String: Any]]) ?? []).compactMap {
+        guard let t = $0["text"] as? String, !t.isEmpty else { return nil }
+        return .init(text: t, owner: $0["owner"] as? String ?? "", done: $0["done"] as? Bool ?? false)
+    }
+    let f = o["facts"] as? [String: Any] ?? [:]
+    m.recordedSeconds = f["recordedSeconds"] as? Int ?? 0
+    m.meetings = ((f["meetings"] as? [[String: Any]]) ?? []).compactMap {
+        guard let s = $0["startSeconds"] as? Int, let d = $0["seconds"] as? Int else { return nil }
+        return .init(title: $0["title"] as? String ?? "", startSeconds: s, seconds: d)
+    }
+    m.speech = ((f["speech"] as? [[String: Any]]) ?? []).compactMap {
+        guard let w = $0["speaker"] as? String, let s = $0["seconds"] as? Int else { return nil }
+        return (w, s)
+    }
+    return m
+}
+
+// MARK: 값 → 사람이 읽는 것
+
+/// 3시간 12분 / 17분 / 40초. 0은 "—" — 잰 적이 없다는 뜻이지 0초가 아니다.
+func humanSpan(_ seconds: Int) -> String {
+    guard seconds > 0 else { return "—" }
+    let h = seconds / 3600, m = (seconds % 3600) / 60
+    if h > 0 { return m > 0 ? "\(h)시간 \(m)분" : "\(h)시간" }
+    if m > 0 { return "\(m)분" }
+    return "\(seconds)초"
+}
+
+/// 회의 시작 기준 경과: +1:12, 1시간을 넘으면 +1:02:30.
+func elapsedStamp(_ seconds: Int) -> String {
+    let s = max(0, seconds)
+    let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
+    return h > 0 ? String(format: "+%d:%02d:%02d", h, m, sec) : String(format: "+%d:%02d", m, sec)
+}
+
+/// 하루 띠에서 한 회의가 놓일 자리. 그날 첫 회의 시작 ~ 마지막 회의 끝을 0~100%로 편다 — 24시간을
+/// 통째로 펴면 실제 일과가 화면의 3분의 1에 뭉친다. 회의가 하나뿐이면 전체를 채운다.
+func dayStripPlacement(_ meetings: [DigestModel.Meeting]) -> [(left: Double, width: Double, long: Bool)] {
+    guard let lo = meetings.map(\.startSeconds).min(),
+          let hi = meetings.map({ $0.startSeconds + $0.seconds }).max(), hi > lo
+    else { return meetings.map { _ in (0, 100, true) } }
+    let span = Double(hi - lo)
+    let longest = meetings.map(\.seconds).max() ?? 0
+    return meetings.map {
+        (Double($0.startSeconds - lo) / span * 100,
+         max(Double($0.seconds) / span * 100, 1.2),   // 짧은 회의도 보이게 최소 폭
+         longest > 0 && Double($0.seconds) >= Double(longest) * 0.6)
+    }
+}
+
+// MARK: 트랜스크립트 = 악보
+
+struct ScoreLine: Equatable {
+    var at: Int          // 회의 시작 기준 초
+    var clock: Int       // 벽시계 초
+    var who: String
+    var text: String
+}
+
+/// 이만큼 말이 끊기면 빈 줄로 표시한다. 회의에서 30초 침묵은 흔하지만 2분은 무슨 일이 있었던 것이고,
+/// 지금은 그게 흔적 없이 사라져서 회의가 쉼 없이 흘러간 것처럼 보인다.
+let scoreSilenceSeconds = 90
+
+/// 스탬프 줄만 골라 악보 줄로. 스탬프 없는 줄(제목, 빈 줄)은 버린다.
+func scoreLines(_ text: String, startSeconds: Int) -> [ScoreLine] {
+    text.components(separatedBy: .newlines).compactMap { line in
+        guard let p = transcriptLineStamp(line) else { return nil }
+        var rest = String(line.dropFirst(p.length)).trimmingCharacters(in: .whitespaces)
+        var who = ""
+        if let r = rest.range(of: #"^\S{1,12}:"#, options: .regularExpression) {
+            who = String(rest[r].dropLast())
+            rest = String(rest[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+        }
+        return ScoreLine(at: Int(transcriptSeekOffset(lineSeconds: p.clockSeconds, startSeconds: startSeconds)),
+                         clock: p.clockSeconds, who: who, text: rest)
+    }
+}
+
+/// 줄 사이의 침묵. i번째 줄 앞에 놓을 간격(초)을 돌려준다 — 없으면 nil.
+func scoreSilences(_ lines: [ScoreLine], threshold: Int = scoreSilenceSeconds) -> [Int: Int] {
+    var out: [Int: Int] = [:]
+    for i in 1..<max(lines.count, 1) {
+        let gap = lines[i].at - lines[i - 1].at
+        if gap >= threshold { out[i] = gap }
+    }
+    return out
+}
+
+// MARK: HTML
+
+extension WebChrome {
+    /// 공간안. 테두리로 나누지 않고 여백으로 묶는다 — 날짜 48px과 라벨 10.5px의 차이가 시선 순서를
+    /// 만들고, 결정은 넓은 열 / 할 일은 좁은 열로 갈라 위아래로만 읽히지 않게 한다.
+    static func digestSpaceHTML(_ m: DigestModel) -> String {
+        let place = dayStripPlacement(m.meetings)
+        let bars = zip(m.meetings, place).map { mt, p in
+            "<i class=\"b\(p.long ? " long" : "")\" style=\"left:\(fmt(p.left))%;width:\(fmt(p.width))%\" "
+                + "title=\"\(esc(mt.title)) · \(humanSpan(mt.seconds))\"></i>"
+        }.joined()
+        let total = max(m.speech.reduce(0) { $0 + $1.seconds }, 1)
+        let talk = m.speech.map { s in
+            let pct = Int((Double(s.seconds) / Double(total) * 100).rounded())
+            return "<div class=\"tk\"><span class=\"w\">\(esc(s.who))</span>"
+                + "<span class=\"tr\"><i style=\"width:\(pct)%\"></i></span>"
+                + "<span class=\"pc\">\(pct)%</span></div>"
+        }.joined()
+        let done = m.tasks.filter(\.done).count
+        return """
+        <div class="dg">
+          <div class="dband">
+            <div class="eyebrow">다이제스트</div>
+            <div class="ddate">\(esc(dayHeadline(m.date)))</div>
+            <div class="figs">
+              \(fig("\(m.meetings.count)", "건", "회의"))
+              \(fig(humanSpan(m.recordedSeconds), "", "녹음"))
+              \(fig("\(m.decisions.count)", "", "결정"))
+              \(fig("\(done)", "/\(m.tasks.count)", "할 일"))
+            </div>
+            \(m.meetings.isEmpty ? "" : "<div class=\"strip\"><span class=\"ln\"></span>\(bars)</div>")
+          </div>
+          <div class="dbody">
+            <div>
+              <div class="dlab">결정 \(m.decisions.count)</div>
+              \(m.decisions.isEmpty ? "<p class=\"none\">기록된 결정이 없습니다.</p>" : m.decisions.map {
+                  "<div class=\"dec\"><p>" + esc($0.text) + "</p>"
+                      + ($0.meeting.isEmpty ? "" : "<div class=\"from\">" + esc($0.meeting) + "</div>")
+                      + "</div>"
+              }.joined())
+            </div>
+            <div>
+              <div class="dlab">할 일</div>
+              \(m.tasks.isEmpty ? "<p class=\"none\">없습니다.</p>" : m.tasks.map {
+                  "<div class=\"task\(($0.done) ? " done" : "")\"><span class=\"bx\"></span>"
+                      + "<span class=\"tt\">" + esc($0.text) + "</span>"
+                      + ($0.owner.isEmpty ? "" : "<span class=\"own\">" + esc($0.owner) + "</span>")
+                      + "</div>"
+              }.joined())
+              \(m.speech.isEmpty ? "" : "<div class=\"dlab talklab\">발화</div>\(talk)")
+            </div>
+          </div>
+        </div>
+        """
+    }
+
+    private static func fig(_ v: String, _ unit: String, _ k: String) -> String {
+        "<div class=\"fig\"><div class=\"n\">\(esc(v))\(unit.isEmpty ? "" : "<s>\(esc(unit))</s>")</div>"
+            + "<div class=\"k\">\(esc(k))</div></div>"
+    }
+
+    private static func fmt(_ d: Double) -> String { String(format: "%.2f", d) }
+
+    /// "2026-03-02" → "3월 2일". 오늘/어제는 부르는 이름이 있으므로 이름으로.
+    static func dayHeadline(_ day: String, today: String = "", yesterday: String = "") -> String {
+        let p = day.split(separator: "-")
+        let md = p.count == 3 ? "\(Int(p[1]) ?? 0)월 \(Int(p[2]) ?? 0)일" : day
+        if !today.isEmpty, day == today { return "오늘 · \(md)" }
+        if !yesterday.isEmpty, day == yesterday { return "어제 · \(md)" }
+        return md
+    }
+
+    /// 악보. 왼쪽 고정폭 열은 시간만의 자리, 말은 읽기 폭에서 멈춘다. 침묵은 빈 줄과 그 길이로.
+    static func scoreHTML(_ text: String, startSeconds: Int, elapsed: Bool, showSilence: Bool) -> String {
+        let lines = scoreLines(text, startSeconds: startSeconds)
+        guard !lines.isEmpty else { return "" }
+        let gaps = showSilence ? scoreSilences(lines) : [:]
+        var out = "<div class=\"score\">"
+        for (i, l) in lines.enumerated() {
+            if let g = gaps[i] {
+                out += "<div class=\"gap\"><span class=\"t\">\(esc(humanSpan(g)))</span><span class=\"d\"></span></div>"
+            }
+            let stamp = elapsed ? elapsedStamp(l.at) : libraryClock(Double(l.clock))
+            // 벽시계는 툴팁에 남는다 — 경과 표기를 골라도 "몇 시였지"를 잃지 않는다.
+            out += "<div class=\"ln2\"><span class=\"t\" title=\"\(esc(libraryClock(Double(l.clock))))\">"
+                + esc(stamp) + "</span><span class=\"s\">"
+                + (l.who.isEmpty ? "" : "<span class=\"w\">" + esc(l.who) + "</span>")
+                + "<p>" + esc(l.text) + "</p></span></div>"
+        }
+        return out + "</div>"
+    }
+}

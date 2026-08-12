@@ -102,6 +102,58 @@ enum WebChrome {
     .say.now{background:var(--sel);border-left-color:var(--sig)}
     .say.now .ts{color:var(--sig)} .say.now .tx{color:var(--tx)}
     .blank{display:flex;height:100%;align-items:center;justify-content:center;color:var(--dim);font-size:13px}
+
+    /* ---- 다이제스트: 테두리로 나누지 않고 여백으로 묶는다 ---- */
+    .dg{margin:-34px -34px 0}
+    .dband{padding:44px 34px 30px;background:linear-gradient(180deg,#1B1B22 0%,var(--doc) 100%)}
+    .eyebrow{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.16em;color:#6A6A74;margin-bottom:13px}
+    .ddate{font:600 clamp(30px,3.6vw,48px)/1 -apple-system,sans-serif;letter-spacing:-.035em;color:var(--tx)}
+    .figs{display:flex;gap:40px;margin-top:26px;flex-wrap:wrap}
+    .fig .n{font:600 28px/1 -apple-system,sans-serif;color:var(--tx);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+    .fig .n s{text-decoration:none;font-size:13px;font-weight:500;color:var(--tm);margin-left:3px}
+    .fig .k{font:11px -apple-system,sans-serif;color:#6A6A74;letter-spacing:.09em;margin-top:6px}
+    .strip{position:relative;height:34px;margin-top:30px}
+    .strip .ln{position:absolute;left:0;right:0;top:16px;height:1px;background:#2A2A30}
+    .strip .b{position:absolute;top:8px;height:17px;border-radius:4px;background:#3B3B44}
+    .strip .b.long{background:#E2E2E7;top:3px;height:27px}
+    .dbody{padding:34px 34px 0;display:grid;grid-template-columns:1.45fr .95fr;gap:48px}
+    @media(max-width:900px){.dbody{grid-template-columns:1fr;gap:30px}}
+    .dlab{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.16em;color:#6A6A74;
+          padding-bottom:11px;margin-bottom:19px;border-bottom:1px solid #232327}
+    .dlab.talklab{margin-top:34px}
+    .dec{margin-bottom:26px}
+    .dec p{font-size:15px;line-height:1.62;color:var(--tx);margin-bottom:7px;max-width:44ch}
+    .dec .from{font:11.5px -apple-system,sans-serif;color:#6A6A74}
+    .none{color:#6A6A74;font-size:12.5px}
+    .task{display:flex;align-items:baseline;gap:11px;padding:10px 0;border-bottom:1px solid #232327}
+    .task:last-of-type{border-bottom:0}
+    .bx{width:13px;height:13px;border-radius:3.5px;border:1.5px solid #6A6A74;flex:none;position:relative;top:2px}
+    .task.done .bx{background:#3B3B44;border-color:#3B3B44}
+    .task.done .bx::after{content:"✓";position:absolute;inset:-1px 0 0;display:flex;align-items:center;
+      justify-content:center;font-size:9px;color:var(--tx)}
+    .task.done .tt{color:#6A6A74;text-decoration:line-through}
+    .tt{flex:1;min-width:0;font-size:13.5px}
+    .own{font:11px -apple-system,sans-serif;color:var(--dim);flex:none}
+    .tk{display:flex;align-items:baseline;gap:12px;margin-bottom:9px}
+    .tk .w{font-size:12.5px;color:var(--tm);width:42px;flex:none}
+    .tk .tr{flex:1;height:6px;border-radius:3px;background:#212127;overflow:hidden}
+    .tk .tr i{display:block;height:100%;border-radius:3px;background:#C4C4CC}
+    .tk .pc{font:11.5px ui-monospace,Menlo,monospace;color:#6A6A74;font-variant-numeric:tabular-nums;
+            width:34px;text-align:right;flex:none}
+
+    /* ---- 트랜스크립트 = 악보 ---- */
+    .score{margin-top:8px}
+    .ln2{display:grid;grid-template-columns:58px 1fr;gap:0 20px;padding:9px 0;align-items:baseline}
+    .ln2 .t{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:#6A6A74;
+            font-variant-numeric:tabular-nums;text-align:right}
+    .ln2 .s{min-width:0;max-width:56ch}
+    .ln2 .s .w{font-size:11.5px;color:var(--dim);display:block;margin-bottom:2px}
+    .ln2 .s p{font-size:14.5px;line-height:1.68;color:var(--tx2);margin:0}
+    .ln2.now{background:var(--sel);border-radius:7px;margin-inline:-14px;padding-inline:14px}
+    .ln2.now .t,.ln2.now .s p{color:var(--tx)}
+    .gap{height:24px;display:grid;grid-template-columns:58px 1fr;gap:0 20px;align-items:center}
+    .gap .t{font:10.5px ui-monospace,Menlo,monospace;color:#46464F;text-align:right}
+    .gap .d{height:1px;background:#232327}
     """
 
     static func esc(_ s: String) -> String {
