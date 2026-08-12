@@ -33,6 +33,32 @@ func libraryFixtureDays() -> [LibraryDay] {
 }
 
 func librarySelftests(_ check: (String, Bool) -> Void) {
+    // 보기 옵션: 표에 없는 것은 그릴 수도 고를 수도 없다. 죽은 컨트롤이 생기는 두 경로 —
+    // (a) 저장값을 그대로 믿고 꽂아서 아무 스타일도 안 걸린 화면, (b) 페이지가 보낸 모르는 값을
+    // 그대로 저장 — 를 둘 다 막는지 본다.
+    do {
+        let digest = viewOption(key: "webDigestView")!
+        check("보기 옵션: 알아볼 수 없는 저장값은 fallback으로 떨어진다",
+              viewChoice(digest, saved: nil) == "space"
+                  && viewChoice(digest, saved: "cards") == "space"      // 예전 시안의 id
+                  && viewChoice(digest, saved: "") == "space"
+                  && viewChoice(digest, saved: "timeline") == "timeline")
+        let segs = viewSegments(digest, saved: "timeline")
+        check("보기 옵션: 세그먼트는 하나만 켜지고 모든 항목이 실제 주소를 갖는다",
+              segs.count == 3 && segs.filter(\.on).count == 1
+                  && segs.first(where: \.on)?.choice.id == "timeline"
+                  && segs.allSatisfy { $0.href == "macrec-set:webDigestView/\($0.choice.id)" })
+        check("보기 옵션: 페이지가 보낸 모르는 키/선택은 저장되지 않는다",
+              viewSetEvent(URL(string: "macrec-set:webDigestView/timeline")!)?.id == "timeline"
+                  && viewSetEvent(URL(string: "macrec-set:webDigestView/cards")!) == nil
+                  && viewSetEvent(URL(string: "macrec-set:nosuch/space")!) == nil
+                  && viewSetEvent(URL(string: "macrec-open:x")!) == nil)
+        // fallback 자체가 표 안에 있어야 한다 — 표를 늘리다 오타를 내면 아무것도 안 켜진 화면이 된다.
+        check("보기 옵션: 모든 옵션의 fallback이 자기 선택지 안에 있고 키가 겹치지 않는다",
+              viewOptions.allSatisfy { o in o.choices.contains { $0.id == o.fallback } }
+                  && Set(viewOptions.map(\.key)).count == viewOptions.count)
+    }
+
     // #34: the tray "summary:" row opens IN-APP — libraryEntryToSelect finds the row for a given file.
     // A transcript matches by its SUMMARY (so the Summary view opens on it); a digest by its own file;
     // a redundant path component (./ or ../) still matches (standardized); an unknown file → nil.
