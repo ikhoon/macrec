@@ -76,3 +76,37 @@ func viewSetEvent(_ url: URL) -> (key: String, id: String)? {
           option.choices.contains(where: { $0.id == String(parts[1]) }) else { return nil }
     return (String(parts[0]), String(parts[1]))
 }
+
+// MARK: - 페이지가 돌려보내는 이벤트
+
+/// 페이지의 클릭 하나가 앱에서 뜻하는 것. 창은 이걸 만들기만 하고 해석하지 않는다.
+enum WebEvent: Equatable {
+    case open(rowKey: String)          // 목록의 한 줄
+    case go(section: String)           // 레일의 목적지
+    case view(month: Bool)             // 목록/월
+    case scope(digestOnly: Bool)       // 요약만 토글
+    case set(key: String, id: String)  // 보기 옵션
+    case seek(seconds: Double)         // 트랜스크립트 스탬프
+}
+
+/// URL → 이벤트. 표에 없는 것은 nil이므로, 페이지가 보낼 수 있는 것만 앱에 도달한다.
+/// 문자열을 그대로 믿고 분기하면 오래된 페이지가 남긴 주소가 조용히 아무 일도 안 하는 링크가 된다.
+func webEvent(_ url: URL) -> WebEvent? {
+    let body = url.absoluteString.dropFirst((url.scheme?.count ?? 0) + 1)
+    switch url.scheme {
+    case "macrec-open": return body.isEmpty ? nil : .open(rowKey: String(body))
+    case "macrec-go":
+        return ["live", "library", "status"].contains(String(body)) ? .go(section: String(body)) : nil
+    case "macrec-view":
+        guard body == "list" || body == "month" else { return nil }
+        return .view(month: body == "month")
+    case "macrec-scope":
+        guard body == "all" || body == "digest" else { return nil }
+        return .scope(digestOnly: body == "digest")
+    case "macrec-set":
+        return viewSetEvent(url).map { .set(key: $0.key, id: $0.id) }
+    case macrecSeekScheme:
+        return Double(body).map { .seek(seconds: $0) }
+    default: return nil
+    }
+}

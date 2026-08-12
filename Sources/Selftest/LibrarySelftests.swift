@@ -53,6 +53,21 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && viewSetEvent(URL(string: "macrec-set:webDigestView/cards")!) == nil
                   && viewSetEvent(URL(string: "macrec-set:nosuch/space")!) == nil
                   && viewSetEvent(URL(string: "macrec-open:x")!) == nil)
+        // 페이지가 보낼 수 있는 것만 앱에 도달한다. 모르는 주소가 통과하면 조용히 아무 일도
+        // 안 하는 링크가 되고, 그게 이 앱에서 반복된 결함이다.
+        check("웹 이벤트: 아는 주소만 이벤트가 되고 나머지는 통과하지 못한다",
+              webEvent(URL(string: "macrec-open:2026-03-02#1")!) == .open(rowKey: "2026-03-02#1")
+                  && webEvent(URL(string: "macrec-go:status")!) == .go(section: "status")
+                  && webEvent(URL(string: "macrec-view:month")!) == .view(month: true)
+                  && webEvent(URL(string: "macrec-scope:digest")!) == .scope(digestOnly: true)
+                  && webEvent(URL(string: "macrec-set:webDigestView/timeline")!)
+                  == .set(key: "webDigestView", id: "timeline")
+                  && webEvent(URL(string: "macrec-seek:72")!) == .seek(seconds: 72)
+                  // 모르는 목적지, 모르는 보기, 빈 키, 남의 스킴은 전부 거절
+                  && webEvent(URL(string: "macrec-go:nosuch")!) == nil
+                  && webEvent(URL(string: "macrec-view:grid")!) == nil
+                  && webEvent(URL(string: "macrec-open:")!) == nil
+                  && webEvent(URL(string: "https://example.com")!) == nil)
         // fallback 자체가 표 안에 있어야 한다 — 표를 늘리다 오타를 내면 아무것도 안 켜진 화면이 된다.
         check("보기 옵션: 모든 옵션의 fallback이 자기 선택지 안에 있고 키가 겹치지 않는다",
               viewOptions.allSatisfy { o in o.choices.contains { $0.id == o.fallback } }
