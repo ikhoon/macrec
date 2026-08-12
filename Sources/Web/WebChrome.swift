@@ -71,11 +71,11 @@ enum WebChrome {
             font-variant-numeric:tabular-nums;flex:none;width:34px;text-align:right}
     .row .t b{font-size:14.5px;font-weight:500;color:var(--tm)}
     .row .t i{font-style:normal;color:#5A5A64;margin:0 .5px}
-    .row .t.empty{visibility:hidden}
+    .row .t.notime{visibility:hidden}
     .row .n{color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .row.on{background:var(--sel);border-left-color:var(--sig)}
     .row.on .n{color:var(--tx)} .row.on .t{color:var(--sig)}
-    .empty{padding:40px 20px;text-align:center;color:var(--dim);font-size:12.5px}
+    .listempty{padding:40px 20px;text-align:center;color:var(--dim);font-size:12.5px}
 
     /* ---- document ---- */
     .doc{background:var(--doc);overflow-y:auto;min-width:0;padding:34px 34px 60px}
@@ -264,7 +264,7 @@ extension WebChrome {
     static func rowKey(day: String, index: Int) -> String { "\(day)#\(index)" }
 
     static func listRows(_ days: [LibraryDay], selectedKey: String?, today: String, yesterday: String) -> String {
-        guard !days.isEmpty else { return "<div class=\"empty\">아직 아무것도 없습니다.<br>회의가 녹음되면 여기에 쌓입니다.</div>" }
+        guard !days.isEmpty else { return "<div class=\"listempty\">아직 아무것도 없습니다.<br>회의가 녹음되면 여기에 쌓입니다.</div>" }
         var out = "<div class=\"rows\">"
         for day in days {
             out += "<div class=\"day\">" + esc(dayHeadline(day.day, today: today, yesterday: yesterday)) + "</div>"
@@ -284,7 +284,7 @@ extension WebChrome {
     /// 시각이 없는 행(다이제스트)은 자리만 지키고 비운다 — "—"를 넣으면 없는 값이 읽을 거리가 된다.
     static func rowTime(_ time: String?) -> String {
         guard let time, time.count >= 4, let colon = time.firstIndex(of: ":") else {
-            return "<span class=\"t empty\"><b>00</b><i>:</i>00</span>"
+            return "<span class=\"t notime\"><b>00</b><i>:</i>00</span>"
         }
         let h = String(time[time.startIndex..<colon])
         let m = String(time[time.index(after: colon)...])
