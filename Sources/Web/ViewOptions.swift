@@ -89,6 +89,8 @@ enum WebEvent: Equatable {
     case seek(seconds: Double)         // 트랜스크립트 스탬프
     case live(start: Bool)             // 라이브 자막 켜기/끄기
     case find(query: String)           // 검색어 (빈 문자열 = 지우기)
+    case month(String)                 // 그리드가 보여줄 달 "yyyy-MM"
+    case day(String)                   // 그 날의 목록으로 ("+N" 넘침)
 }
 
 /// URL → 이벤트. 표에 없는 것은 nil이므로, 페이지가 보낼 수 있는 것만 앱에 도달한다.
@@ -112,6 +114,15 @@ func webEvent(_ url: URL) -> WebEvent? {
         let q = URLComponents(string: url.absoluteString)?
             .queryItems?.first { $0.name == "q" }?.value ?? ""
         return .find(query: q)
+    case "macrec-month":
+        // "yyyy-MM"만 받는다. 모양이 아닌 것을 그대로 그리드에 넘기면 빈 달이 조용히 뜬다.
+        let m = String(body)
+        guard m.count == 7, m.dropFirst(4).first == "-", Int(m.prefix(4)) != nil,
+              let mm = Int(m.suffix(2)), (1...12).contains(mm) else { return nil }
+        return .month(m)
+    case "macrec-day":
+        let d = String(body)
+        return d.count == 10 && Int(d.prefix(4)) != nil ? .day(d) : nil
     case "macrec-live":
         guard body == "start" || body == "stop" else { return nil }
         return .live(start: body == "start")

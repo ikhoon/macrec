@@ -333,3 +333,57 @@ extension WebChrome {
             + bar + "</div><div class=\"lbody\">\(lines)</div></div>"
     }
 }
+
+// MARK: - 월 그리드
+
+extension WebChrome {
+    /// 달력. 주 구분선만 긋고 세로선은 없다 — 요일 머리글이 열을 이름 짓고 날짜가 각 칸의 왼쪽
+    /// 위에 앉으므로, 7×6 격자를 다 그리면 눈이 이미 가진 격자를 한 번 더 그리는 것이고 그때
+    /// 달력이 아니라 표로 읽힌다.
+    static func monthHTML(month: String, entriesByDay: [String: [LibraryEntry]], today: String,
+                          selectedKey: String?) -> String
+    {
+        let cal = libraryGridCalendar()
+        var weeks = monthGrid(month, calendar: cal)
+        while weeks.count < 6 { weeks.append([String?](repeating: nil, count: 7)) }
+        let head = weekdayHeaders(calendar: cal)
+            .map { "<b>\(esc($0.uppercased()))</b>" }.joined()
+        let body = weeks.map { week in
+            "<div class=\"wk\">" + week.map { day -> String in
+                guard let day else { return "<div class=\"cell out\"></div>" }
+                let entries = entriesByDay[day] ?? []
+                let (chips, overflow) = monthCellChips(entries, max: 3)
+                // 칩은 라벨만. 종류를 색으로 나누면 이 창이 다른 곳에서 쓰지 않는 신호를 하나 더
+                // 들이게 되고, 색점이 좁은 칸에서 라벨을 9pt씩 잘라먹는다.
+                let items = chips.enumerated().map { i, e in
+                    "<a class=\"mchip\" href=\"macrec-open:\(esc(rowKey(day: day, index: i)))\" "
+                        + "title=\"\(esc(monthChipLabel(e)))\">\(esc(monthChipLabel(e)))</a>"
+                }.joined()
+                let more = overflow > 0
+                    ? "<a class=\"mmore\" href=\"macrec-day:\(esc(day))\">+\(overflow)</a>" : ""
+                let n = Int(day.suffix(2)) ?? 0
+                return "<div class=\"cell\(day == today ? " today" : "")\">"
+                    + "<span class=\"dn\">\(n)</span>\(items)\(more)</div>"
+            }.joined() + "</div>"
+        }.joined()
+        return """
+        <div class="month">
+          <div class="mhead"><b class="mtitle">\(esc(monthTitle(month)))</b>
+            <a class="mnav" href="macrec-month:\(esc(monthShift(month, by: -1, calendar: cal)))"
+               title="이전 달" aria-label="이전 달">‹</a>
+            <a class="mnav" href="macrec-month:\(esc(monthShift(month, by: 1, calendar: cal)))"
+               title="다음 달" aria-label="다음 달">›</a>
+            <a class="chip" href="macrec-month:\(esc(String(today.prefix(7))))">이번 달</a></div>
+          <div class="wdays">\(head)</div>
+          <div class="grid">\(body)</div>
+        </div>
+        """
+    }
+
+    /// "2026-03" → "2026년 3월".
+    static func monthTitle(_ month: String) -> String {
+        let p = month.split(separator: "-")
+        guard p.count == 2, let y = Int(p[0]), let m = Int(p[1]) else { return month }
+        return "\(y)년 \(m)월"
+    }
+}

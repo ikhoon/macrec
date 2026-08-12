@@ -513,7 +513,14 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     try? dhtml.write(to: dir.appendingPathComponent("digest.html"), atomically: true, encoding: .utf8)
     var pending = 0, saved = 0, failed = false
     var keep: [WebSpikeRenderer] = []
-    for (label, size, page) in [("default", NSSize(width: 1320, height: 860), html),
+    let month = WebChrome.libraryPage(days: days, selectedKey: nil, body: nil,
+                                      today: "2026-03-02", yesterday: "2026-03-01",
+                                      capture: ("녹음 중 · 마이크 40%", "ok"),
+                                      monthGrid: WebChrome.monthHTML(
+                                          month: "2026-03", entriesByDay: entriesByDayMap(days),
+                                          today: "2026-03-02", selectedKey: nil))
+    for (label, size, page) in [("month", NSSize(width: 1320, height: 900), month),
+                                ("default", NSSize(width: 1320, height: 860), html),
                                 ("small", NSSize(width: 900, height: 560), html),
                                 ("digest", NSSize(width: 1320, height: 900), dhtml)]
     {
@@ -586,7 +593,15 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     probe3.run(html: doc, targets: docTargets)
     let probe4 = ClickProbe()
     probe4.run(html: html, targets: [("검색 제출", "form.srow")])
-    exit(probe.failed || probe2.failed || probe3.failed || probe4.failed ? 1 : 0)
+    // 월 그리드의 컨트롤도 실제로 눌러본다 — 칩, 다음 달, "+N".
+    let monthPage = WebChrome.libraryPage(days: days, selectedKey: nil, body: nil,
+                                          today: "2026-03-02", yesterday: "2026-03-01", capture: nil,
+                                          monthGrid: WebChrome.monthHTML(
+                                              month: "2026-03", entriesByDay: entriesByDayMap(days),
+                                              today: "2026-03-02", selectedKey: nil))
+    let probe5 = ClickProbe()
+    probe5.run(html: monthPage, targets: [("월 칩", ".mchip"), ("달 이동", ".mnav")])
+    exit([probe, probe2, probe3, probe4, probe5].contains { $0.failed } ? 1 : 0)
 }
 
 /// 오프스크린 웹뷰 + 델리게이트. 창을 띄우지 않고도 네비게이션 정책까지 실제로 탄다.

@@ -155,7 +155,7 @@ extension WebWindow {
         // 다른 결과를 보여주게 된다.
         let days = libraryFiltered(all, filter: q,
                                    onlyKind: state.digestOnly ? .digest : nil,
-                                   content: bodies)
+                                   day: state.dayFilter, content: bodies)
         if !q.isEmpty {
             // 스니펫은 본문에만 걸린 행에 붙인다 — 제목이 맞은 행은 이유가 이미 보인다.
             for e in days.flatMap(\.entries) where !libraryMetadataMatches(e, filter: q) {
@@ -177,12 +177,20 @@ extension WebWindow {
                                 showSilence: opt("webShowSilence") == "on",
                                 digestView: opt("webDigestView"))
         }
+        // 월 모드면 그리드를 만들어 넘긴다. 그리드는 필터 이전의 전체를 본다 — 달력이 그날의
+        // 존재 자체를 보여주는 화면이라, 검색어에 걸린 것만 남기면 빈 달처럼 읽힌다.
+        var grid: String?
+        if state.monthMode {
+            let m = state.month.isEmpty ? String((all.first?.day ?? today).prefix(7)) : state.month
+            grid = WebChrome.monthHTML(month: m, entriesByDay: entriesByDayMap(all),
+                                       today: today, selectedKey: state.selectedKey)
+        }
         return WebChrome.libraryPage(section: state.section, days: days,
                                      selectedKey: state.selectedKey, body: body,
                                      today: today, yesterday: yesterday,
                                      capture: captureLine(), monthMode: state.monthMode,
                                      digestOnly: state.digestOnly, query: state.query,
-                                     snippets: snippets)
+                                     snippets: snippets, monthGrid: grid)
     }
 
     /// 자리로 지목한 줄을 찾는다. 없으면 nil — 필터가 바뀌어 사라진 줄을 계속 그리지 않는다.

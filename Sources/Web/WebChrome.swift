@@ -104,6 +104,10 @@ enum WebChrome {
     .doc pre code{background:none;padding:0}
     .doc blockquote{color:var(--tm);border-left:2px solid var(--line);padding-left:.9em;margin-bottom:.8em}
     .doc a{text-decoration:underline;text-decoration-color:var(--dim);text-underline-offset:2.5px}
+    /* 밑줄은 문서 본문의 링크에만. 크롬이 .doc 안에 산다는 이유로 밑줄을 먹으면 버튼이 링크처럼
+       보인다 — 클래스 이름이 부딪힌 것과 같은 종류의 누수다. */
+    .doc .mchip, .doc .mmore, .doc .mnav, .doc .chip, .doc .sclear, .doc .seg a,
+    .doc .row, .doc a.t{text-decoration:none}
     .doc table{border-collapse:collapse;margin-bottom:.9em;font-size:12.5px}
     .doc th,.doc td{text-align:left;padding:5px 14px 5px 0;border-bottom:1px solid var(--line)}
     .doc th{color:var(--tx);font-weight:640}
@@ -143,6 +147,27 @@ enum WebChrome {
     .strip .ticks{position:absolute;left:0;right:0;top:34px;height:14px}
     .strip .ticks u{position:absolute;transform:translateX(-50%);text-decoration:none;
                     font:10.5px ui-monospace,Menlo,monospace;color:#5A5A64;font-variant-numeric:tabular-nums}
+
+    /* ---- 월 그리드: 주 구분선만, 세로선 없음 ---- */
+    .month{padding:34px 30px 40px}
+    .mhead{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+    .mtitle{font-size:20px;font-weight:640;color:var(--tx);letter-spacing:-.02em;margin-right:auto}
+    .mnav{color:var(--dim);font-size:17px;padding:0 6px;cursor:default}
+    .mnav:hover{color:var(--tx)}
+    .wdays{display:grid;grid-template-columns:repeat(7,1fr);padding-bottom:7px}
+    .wdays b{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.1em;color:#5A5A64;text-align:center}
+    .grid{display:flex;flex-direction:column}
+    .wk{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid #232327;min-height:78px}
+    .cell{padding:6px 5px 8px;min-width:0;overflow:hidden}
+    .dn{display:block;font:11.5px ui-monospace,Menlo,monospace;color:var(--dim);
+        font-variant-numeric:tabular-nums;margin-bottom:4px}
+    .cell.today .dn{color:var(--tx);font-weight:700}
+    .cell.out .dn{display:none}
+    .mchip{display:block;font-size:11.5px;color:var(--tx2);padding:1px 4px;margin:0 -4px 2px;
+           border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
+    .mchip:hover{background:#232327;color:var(--tx)}
+    .mmore{display:block;font-size:10.5px;color:#5A5A64;padding:0 4px;margin:0 -4px;cursor:default}
+    .mmore:hover{color:var(--tm)}
 
     /* ---- 상태 / 라이브 ---- */
     .sbody{padding:34px 34px 60px}
@@ -363,9 +388,19 @@ extension WebChrome {
                             today: String, yesterday: String,
                             capture: (title: String, level: String)?,
                             monthMode: Bool = false, digestOnly: Bool = false,
-                            query: String = "", snippets: [URL: String] = [:]) -> String
+                            query: String = "", snippets: [URL: String] = [:],
+                            monthGrid: String? = nil) -> String
     {
         let doc = body ?? "<div class=\"blank\">왼쪽에서 하나 고르세요.</div>"
+        // 월 모드에서는 목록 컬럼을 그리드가 대신한다. 좁은 컬럼에 달력을 우겨넣으면 칩이 전부
+        // 잘려서 아무것도 못 읽는다.
+        if section == "library", let grid = monthGrid {
+            return "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
+                + "<meta name=\"color-scheme\" content=\"dark\">"
+                + "<style>\(css)\nbody{grid-template-columns:60px 1fr}</style>\n"
+                + rail(section: "library", capture: capture)
+                + "<main class=\"doc\">\(listHeader(monthMode: true, digestOnly: digestOnly, query: query))\(grid)</main>"
+        }
         // 목록 컬럼은 라이브러리의 것이다. Status/Live에서는 내려가고 본문이 그 폭까지 쓴다.
         guard section == "library" else {
             return "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
