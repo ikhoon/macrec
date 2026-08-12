@@ -84,6 +84,8 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && webEvent(URL(string: "macrec-set:webDigestView/timeline")!)
                   == .set(key: "webDigestView", id: "timeline")
                   && webEvent(URL(string: "macrec-seek:72")!) == .seek(seconds: 72)
+                  && webEvent(URL(string: "macrec-live:start")!) == .live(start: true)
+                  && webEvent(URL(string: "macrec-live:x")!) == nil
                   // 모르는 목적지, 모르는 보기, 빈 키, 남의 스킴은 전부 거절
                   && webEvent(URL(string: "macrec-go:nosuch")!) == nil
                   && webEvent(URL(string: "macrec-view:grid")!) == nil

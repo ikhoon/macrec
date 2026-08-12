@@ -28,8 +28,8 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
         // 필터가 걸리면 고른 줄이 목록에서 사라질 수 있다. 사라진 줄을 계속 고른 채로 두면
         // 오른쪽에는 목록에 없는 문서가 남는다.
         if only { n.selectedKey = nil }
-    case .set, .seek:
-        return (n, false)   // 옵션 저장과 탐색은 부르는 쪽이 처리한다
+    case .set, .seek, .live:
+        return (n, false)   // 옵션 저장·탐색·세션 토글은 부르는 쪽이 처리한다
     }
     return (n, n != s)
 }

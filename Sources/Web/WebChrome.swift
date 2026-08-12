@@ -134,6 +134,27 @@ enum WebChrome {
     .strip .ticks u{position:absolute;transform:translateX(-50%);text-decoration:none;
                     font:10.5px ui-monospace,Menlo,monospace;color:#5A5A64;font-variant-numeric:tabular-nums}
 
+    /* ---- 상태 / 라이브 ---- */
+    .sbody{padding:34px 34px 60px}
+    .hero{display:flex;gap:12px;align-items:flex-start;margin-top:6px}
+    .hero .hb b{font-size:19px;font-weight:640;color:var(--tx);display:block;letter-spacing:-.01em}
+    .hrow{display:flex;gap:12px;align-items:flex-start;padding:9px 0}
+    .hb b{font-size:13.5px;font-weight:600;color:var(--tx);display:block}
+    .hb span{font-size:12.5px;color:var(--tm);display:block;margin-top:1px;max-width:64ch}
+    .m{width:16px;height:16px;border-radius:50%;flex:none;margin-top:2px;display:flex;
+       align-items:center;justify-content:center;font:600 11px/1 -apple-system,sans-serif}
+    .m.big{width:20px;height:20px;font-size:13px;margin-top:3px}
+    .m.ok{background:none}
+    .m.warn{background:var(--warn);color:#17171A}
+    .m.bad{background:var(--bad);color:#17171A}
+    .lbar{display:flex;align-items:center;gap:9px;margin-top:8px}
+    .lbar b{font-size:12.5px;font-weight:600;color:var(--tx)}
+    .ldot{width:8px;height:8px;border-radius:50%;background:var(--sig);box-shadow:0 0 0 3px var(--sigbg)}
+    @media (prefers-reduced-motion:no-preference){ .ldot{animation:br 2s ease-in-out infinite} }
+    .lbar .chip{margin-left:auto}
+    .lempty{padding:80px 34px;text-align:center;color:var(--dim);font-size:13px}
+    .lbody{padding:26px 34px 60px}
+
     /* ---- 하루의 흐름 (접었다 펴는 세로 타임라인) ---- */
     .flow{margin:38px 34px 0;padding-top:26px;border-top:1px solid #232327}
     .flow summary{list-style:none;cursor:default}
@@ -306,12 +327,20 @@ extension WebChrome {
     }
 
     /// The whole window for a Library selection. `body` is already-rendered document HTML.
-    static func libraryPage(days: [LibraryDay], selectedKey: String?, body: String?,
+    static func libraryPage(section: String = "library", days: [LibraryDay], selectedKey: String?, body: String?,
                             today: String, yesterday: String,
                             capture: (title: String, level: String)?,
                             monthMode: Bool = false, digestOnly: Bool = false) -> String
     {
         let doc = body ?? "<div class=\"blank\">왼쪽에서 하나 고르세요.</div>"
+        // 목록 컬럼은 라이브러리의 것이다. Status/Live에서는 내려가고 본문이 그 폭까지 쓴다.
+        guard section == "library" else {
+            return "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
+                + "<meta name=\"color-scheme\" content=\"dark\">"
+                + "<style>\(css)\nbody{grid-template-columns:60px 1fr}</style>\n"
+                + rail(section: section, capture: capture)
+                + "<main class=\"doc\">\(doc)</main>"
+        }
         return page(rail: rail(section: "library", capture: capture),
                     list: listHeader(monthMode: monthMode, digestOnly: digestOnly)
                         + listRows(days, selectedKey: selectedKey, today: today, yesterday: yesterday),

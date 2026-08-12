@@ -21,6 +21,10 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     /// 라이브러리 스캔과 상태 표시는 앱이 넣어준다 — 창이 파일 시스템을 직접 알 이유가 없다.
     var scanForWindow: () -> [LibraryDay] = { [] }
     var healthSample: (() -> HealthInputs)?
+    /// 라이브 세션은 macOS 26 전용이라 창이 그 타입을 알지 않는다 — 앱이 넣어준다.
+    var liveIsActive: (() -> Bool)?
+    var onToggleLive: ((Bool) -> Void)?
+    var liveLinesHTML: (() -> String)?
 
     var isVisible: Bool { window?.isVisible ?? false }
 
@@ -116,6 +120,11 @@ extension WebWindow {
                 return
             }
             if case .seek = e { return }      // 재생은 아직 — 붙는 자리는 여기다
+            if case .live(let start) = e {    // 세션 토글은 앱이 갖고 있다
+                onToggleLive?(start)
+                reload()
+                return
+            }
             let next = applyWebEvent(e, to: state)
             state = next.state
             if next.redraw { reload() }
@@ -128,12 +137,18 @@ extension WebWindow {
         let today = Self.dayString(Date())
         let yesterday = Self.dayString(Date().addingTimeInterval(-86400))
         var body: String?
-        if let e = entry(for: state.selectedKey, in: days) {
+        if state.section == "status" {
+            let rows = healthSample.map { todayHealth($0()) } ?? []
+            body = WebChrome.statusHTML(rows, hero: healthHero(rows))
+        } else if state.section == "live" {
+            body = WebChrome.liveHTML(active: liveIsActive?() ?? false, lines: liveLinesHTML?() ?? "")
+        } else if let e = entry(for: state.selectedKey, in: days) {
             body = documentHTML(for: e, stampElapsed: opt("webStampStyle") == "elapsed",
                                 showSilence: opt("webShowSilence") == "on",
                                 digestView: opt("webDigestView"))
         }
-        return WebChrome.libraryPage(days: days, selectedKey: state.selectedKey, body: body,
+        return WebChrome.libraryPage(section: state.section, days: days,
+                                     selectedKey: state.selectedKey, body: body,
                                      today: today, yesterday: yesterday,
                                      capture: captureLine(), monthMode: state.monthMode,
                                      digestOnly: state.digestOnly)

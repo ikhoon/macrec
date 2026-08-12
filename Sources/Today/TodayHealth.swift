@@ -274,3 +274,32 @@ func todayOutputCounts(transcriptStems: [String], summaryStems: [String], day: S
     }.count
     return (transcripts, summaries)
 }
+
+/// "뭔가 잘못됐나"에 한 줄로 답한다. 모든 줄이 점을 달고 있으면 정작 봐야 할 한 줄이 나머지 열
+/// 줄과 똑같이 생기므로, 판정은 맨 위에서 한 번만 하고 아래 줄들은 그 경쟁에서 빠진다.
+/// 건강하면 지금 살아 있는 숫자를, 아니면 가장 나쁜 줄을 머리로 올리고 나머지는 세기만 한다.
+struct HealthHero: Equatable {
+    let headline: String
+    let detail: String
+    let level: HealthLevel
+    let action: HealthAction
+    /// 머리로 올린 줄의 자리. 화면은 그 줄을 아래에서 빼야 한다 — 같은 제목과 같은 버튼을 두 뼘
+    /// 아래에 한 번 더 그리는 것은 요약이 아니라 소음이다. 건강하면 올릴 줄이 없으므로 nil.
+    let promotedIndex: Int?
+}
+
+func healthHero(_ rows: [HealthRow]) -> HealthHero {
+    // 레벨이 같으면 먼저 온 줄이 이긴다 — todayHealth가 정한 순서(Capture가 앞)를 정렬이 뒤집지 않게.
+    let worst = rows.enumerated().max {
+        $0.element.level != $1.element.level ? $0.element.level < $1.element.level : $0.offset > $1.offset
+    }
+    guard let worst, worst.element.level != .ok else {
+        return HealthHero(headline: "모두 정상", detail: "\(rows.count)가지 확인함",
+                          level: .ok, action: .none, promotedIndex: nil)
+    }
+    let row = worst.element
+    let others = rows.filter { $0.level != .ok }.count - 1
+    return HealthHero(headline: row.title,
+                      detail: others > 0 ? "\(row.detail) · \(others)건 더 있음" : row.detail,
+                      level: row.level, action: row.action, promotedIndex: worst.offset)
+}

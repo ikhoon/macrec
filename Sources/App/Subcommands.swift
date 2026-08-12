@@ -561,8 +561,17 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
         ("목록/월", ".seg a:not(.on)"),
         ("요약만", ".chip"),
     ]
+    // 새 컨트롤은 반드시 여기에 추가한다. 화면에 보이는데 눌러도 아무 일 없는 것이 이 앱에서
+    // 반복된 결함이고, 이 목록이 그 방어선이다.
+    let sectionTargets = [("라이브 켜기", ".lbar .chip")]
     probe.run(html: html, targets: targets)
-    exit(probe.failed ? 1 : 0)
+    // Live 섹션은 목록 컬럼이 없는 다른 페이지라 따로 싣는다.
+    let live = WebChrome.libraryPage(section: "live", days: [], selectedKey: nil,
+                                     body: WebChrome.liveHTML(active: false, lines: ""),
+                                     today: "", yesterday: "", capture: nil)
+    let probe2 = ClickProbe()
+    probe2.run(html: live, targets: sectionTargets)
+    exit(probe.failed || probe2.failed ? 1 : 0)
 }
 
 /// 오프스크린 웹뷰 + 델리게이트. 창을 띄우지 않고도 네비게이션 정책까지 실제로 탄다.

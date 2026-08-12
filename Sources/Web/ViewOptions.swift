@@ -87,6 +87,7 @@ enum WebEvent: Equatable {
     case scope(digestOnly: Bool)       // 요약만 토글
     case set(key: String, id: String)  // 보기 옵션
     case seek(seconds: Double)         // 트랜스크립트 스탬프
+    case live(start: Bool)             // 라이브 자막 켜기/끄기
 }
 
 /// URL → 이벤트. 표에 없는 것은 nil이므로, 페이지가 보낼 수 있는 것만 앱에 도달한다.
@@ -105,6 +106,9 @@ func webEvent(_ url: URL) -> WebEvent? {
         return .scope(digestOnly: body == "digest")
     case "macrec-set":
         return viewSetEvent(url).map { .set(key: $0.key, id: $0.id) }
+    case "macrec-live":
+        guard body == "start" || body == "stop" else { return nil }
+        return .live(start: body == "start")
     case macrecSeekScheme:
         return Double(body).map { .seek(seconds: $0) }
     default: return nil

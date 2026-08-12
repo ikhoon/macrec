@@ -2,6 +2,22 @@ import Foundation
 
 // Today dashboard — the pure health verdicts, each pinned to the real incident it guards.
 func todaySelftests(_ check: (String, Bool) -> Void) {
+    // 판정은 맨 위에서 한 번만. 가장 나쁜 줄을 올리고, 나머지는 세기만 하고, 올린 줄의 자리를
+    // 돌려줘 화면이 아래에서 뺄 수 있게 한다 — 같은 줄을 두 번 그리면 요약이 아니라 소음이다.
+    do {
+        var ok0 = HealthInputs()
+        ok0.audioGranted = true; ok0.micGranted = true; ok0.calendarGranted = true
+        ok0.recording = true; ok0.modelReady = true; ok0.whisperResolved = true; ok0.runnerResolved = true
+        let healthy = healthHero(todayHealth(ok0))
+        var bad0 = ok0; bad0.captureTest = .silent; bad0.calendarGranted = false
+        let rows0 = todayHealth(bad0)
+        let hero0 = healthHero(rows0)
+        check("상태 요약: 가장 나쁜 줄을 한 번만 올리고 나머지는 센다",
+              healthy.level == .ok && healthy.promotedIndex == nil
+                  && hero0.level == .bad && hero0.promotedIndex.map { rows0[$0].level } == .bad
+                  && hero0.detail.contains("더 있음"))
+    }
+
     // A healthy baseline: recording, all granted, model ready, runner idle, digest due later.
     var ok = HealthInputs()
     ok.audioGranted = true; ok.micGranted = true; ok.calendarGranted = true

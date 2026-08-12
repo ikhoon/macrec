@@ -275,3 +275,55 @@ extension WebChrome {
         return out + "</div>"
     }
 }
+
+// MARK: - Status / Live
+
+extension WebChrome {
+    /// 상태. 색은 문제가 있을 때만 쓴다 — 건강한 줄에 초록 점을 다 찍으면 정작 봐야 할 한 줄이
+    /// 나머지 열 줄과 똑같이 생긴다. 없음이 곧 괜찮음이다.
+    static func statusHTML(_ rows: [HealthRow], hero: HealthHero) -> String {
+        var groups: [(String, [HealthRow])] = []
+        for (i, r) in rows.enumerated() where i != hero.promotedIndex {
+            if groups.last?.0 == r.group { groups[groups.count - 1].1.append(r) } else { groups.append((r.group, [r])) }
+        }
+        let cards = groups.map { name, rs in
+            "<div class=\"dlab\">\(esc(name.uppercased()))</div>"
+                + rs.map { r in
+                    "<div class=\"hrow\">\(mark(r.level))<div class=\"hb\"><b>\(esc(r.title))</b>"
+                        + "<span>\(esc(r.detail))</span></div></div>"
+                }.joined()
+        }.joined()
+        return """
+        <div class="dg"><div class="dband">
+          <div class="eyebrow">상태</div>
+          <div class="hero">\(mark(hero.level, big: true))<div class="hb">
+            <b>\(esc(hero.headline))</b><span>\(esc(hero.detail))</span></div></div>
+        </div><div class="sbody">\(cards)</div></div>
+        """
+    }
+
+    private static func mark(_ level: HealthLevel, big: Bool = false) -> String {
+        // 건강한 줄은 자리만 지키고 비운다 — 칸을 없애면 제목들이 들쭉날쭉해진다.
+        let cls = level == .ok ? "m ok" : (level == .warn ? "m warn" : "m bad")
+        let glyph = level == .ok ? "" : (level == .warn ? "!" : "×")
+        return "<span class=\"\(cls)\(big ? " big" : "")\">\(glyph)</span>"
+    }
+
+    /// 라이브. 세션이 없을 때가 기본 상태이므로, 그 화면이 안내문 한 덩어리가 아니라 한 줄과
+    /// 버튼 하나여야 한다.
+    static func liveHTML(active: Bool, lines: String) -> String {
+        let bar = """
+        <div class="lbar">\(active ? "<span class=\"ldot\"></span><b>Live</b>" : "")
+          <a class="chip\(active ? " on" : "")" href="macrec-live:\(active ? "stop" : "start")">
+            \(active ? "라이브 자막 끄기" : "라이브 자막 켜기")</a></div>
+        """
+        if lines.isEmpty {
+            return "<div class=\"dg\"><div class=\"dband\"><div class=\"eyebrow\">라이브 자막</div>"
+                + bar + "</div><div class=\"lempty\">"
+                + (active ? "듣고 있습니다 — 말이 들어오면 여기에 쌓입니다." : "진행 중인 세션이 없습니다.")
+                + "</div></div>"
+        }
+        return "<div class=\"dg\"><div class=\"dband\"><div class=\"eyebrow\">라이브 자막</div>"
+            + bar + "</div><div class=\"lbody\">\(lines)</div></div>"
+    }
+}

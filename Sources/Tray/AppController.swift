@@ -914,6 +914,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         WebWindow.shared.healthSample = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
         WebWindow.shared.scanForWindow = { LibraryWindow.shared.scanReal() }
         WebWindow.shared.wireLibrary()
+        // 라이브 세션은 macOS 26 전용이라 창이 그 타입을 알지 않는다. 못 켜는 OS에서는 두 값이
+        // nil로 남고, 화면은 "켜기" 버튼 대신 아무것도 그리지 않는다.
+        if #available(macOS 26, *) {
+            WebWindow.shared.liveIsActive = { LiveCaptions.shared.active }
+            WebWindow.shared.onToggleLive = { _ in LiveCaptions.shared.toggle() }
+        }
         LibraryWindow.shared.onHealthAction = { [weak self] action in
             guard let self else { return }
             switch action {
