@@ -256,7 +256,9 @@ extension WebChrome {
     }
 
     /// 악보. 왼쪽 고정폭 열은 시간만의 자리, 말은 읽기 폭에서 멈춘다. 침묵은 빈 줄과 그 길이로.
-    static func scoreHTML(_ text: String, startSeconds: Int, elapsed: Bool, showSilence: Bool) -> String {
+    static func scoreHTML(_ text: String, startSeconds: Int, elapsed: Bool, showSilence: Bool,
+                          seekable: Bool = false) -> String
+    {
         let lines = scoreLines(text, startSeconds: startSeconds)
         guard !lines.isEmpty else { return "" }
         let gaps = showSilence ? scoreSilences(lines) : [:]
@@ -266,9 +268,13 @@ extension WebChrome {
                 out += "<div class=\"gap\"><span class=\"t\">\(esc(humanSpan(g)))</span><span class=\"d\"></span></div>"
             }
             let stamp = elapsed ? elapsedStamp(l.at) : libraryClock(Double(l.clock))
-            // 벽시계는 툴팁에 남는다 — 경과 표기를 골라도 "몇 시였지"를 잃지 않는다.
-            out += "<div class=\"ln2\"><span class=\"t\" title=\"\(esc(libraryClock(Double(l.clock))))\">"
-                + esc(stamp) + "</span><span class=\"s\">"
+            // 스탬프는 링크다. 오디오가 없으면 링크가 아니라 글자로 — 눌러도 아무 일 없는 것을
+            // 남기지 않는다. 벽시계는 툴팁에 남아, 경과 표기를 골라도 "몇 시였지"를 잃지 않는다.
+            let tip = esc(libraryClock(Double(l.clock)))
+            let t = seekable
+                ? "<a class=\"t\" href=\"\(macrecSeekScheme):\(l.at)\" title=\"\(tip)\">\(esc(stamp))</a>"
+                : "<span class=\"t\" title=\"\(tip)\">\(esc(stamp))</span>"
+            out += "<div class=\"ln2\" data-at=\"\(l.at)\">" + t + "<span class=\"s\">"
                 + (l.who.isEmpty ? "" : "<span class=\"w\">" + esc(l.who) + "</span>")
                 + "<p>" + esc(l.text) + "</p></span></div>"
         }

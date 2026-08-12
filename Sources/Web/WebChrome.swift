@@ -211,7 +211,10 @@ enum WebChrome {
     .ln2 .s{min-width:0;max-width:56ch}
     .ln2 .s .w{font-size:11.5px;color:var(--dim);display:block;margin-bottom:2px}
     .ln2 .s p{font-size:14.5px;line-height:1.68;color:var(--tx2);margin:0}
+    a.t{cursor:default}
+    a.t:hover{color:var(--tx)}
     .ln2.now{background:var(--sel);border-radius:7px;margin-inline:-14px;padding-inline:14px}
+    .ln2.now .t{color:var(--sig)}
     .ln2.now .t,.ln2.now .s p{color:var(--tx)}
     .gap{height:24px;display:grid;grid-template-columns:58px 1fr;gap:0 20px;align-items:center}
     .gap .t{font:10.5px ui-monospace,Menlo,monospace;color:#46464F;text-align:right}

@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import WebKit
 
 // MARK: - 창 하나, 웹뷰 한 장 (DESIGN-web-window.md §4)
@@ -25,6 +26,8 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     var liveIsActive: (() -> Bool)?
     var onToggleLive: ((Bool) -> Void)?
     var liveLinesHTML: (() -> String)?
+    private var player: AVAudioPlayer?
+    private var playTimer: Timer?
 
     var isVisible: Bool { window?.isVisible ?? false }
 
@@ -119,13 +122,17 @@ extension WebWindow {
                 reload()
                 return
             }
-            if case .seek = e { return }      // 재생은 아직 — 붙는 자리는 여기다
+            if case .seek(let at) = e {
+                seek(to: at)
+                return
+            }
             if case .live(let start) = e {    // 세션 토글은 앱이 갖고 있다
                 onToggleLive?(start)
                 reload()
                 return
             }
             let next = applyWebEvent(e, to: state)
+            if next.state.selectedKey != state.selectedKey { stopPlayback() }
             state = next.state
             if next.redraw { reload() }
         }
@@ -179,7 +186,8 @@ extension WebWindow {
         }
         let start = e.time.flatMap(transcriptStartSeconds) ?? 0
         let score = WebChrome.scoreHTML(text, startSeconds: start,
-                                        elapsed: stampElapsed, showSilence: showSilence)
+                                        elapsed: stampElapsed, showSilence: showSilence,
+                                        seekable: e.audioURL != nil)
         return score.isEmpty ? WebDetail.renderBody(text, baseURL: e.url) : score
     }
 
@@ -201,4 +209,72 @@ func transcriptStartSeconds(_ hhmm: String) -> Int? {
     let p = hhmm.split(separator: ":")
     guard p.count == 2, let h = Int(p[0]), let m = Int(p[1]) else { return nil }
     return h * 3600 + m * 60
+}
+
+// MARK: - 재생
+
+extension WebWindow {
+    /// 스탬프를 누르면 그 지점부터 재생하고, 재생 중인 줄이 켜진다.
+    ///
+    /// 페이지를 다시 싣지 않는다 — 0.5초마다 통째로 다시 실으면 스크롤이 튀고 재생이 끊긴다.
+    /// 켜진 줄만 JS로 옮기는데, 그 스크립트는 페이지가 아니라 호스트가 넣는다(CSP는 그대로 둔다).
+    func seek(to seconds: Double) {
+        guard let url = playableURL() else { return }
+        if player?.url != url {
+            player = try? AVAudioPlayer(contentsOf: url)
+            player?.prepareToPlay()
+        }
+        guard let p = player else { return }
+        p.currentTime = min(seconds, max(p.duration - 0.05, 0))
+        p.play()
+        startPlayhead()
+        markPlayhead(p.currentTime)
+    }
+
+    func stopPlayback() {
+        player?.stop()
+        player = nil
+        playTimer?.invalidate()
+        playTimer = nil
+    }
+
+    private func playableURL() -> URL? {
+        guard let e = selectedEntry() else { return nil }
+        return e.audioURL
+    }
+
+    private func startPlayhead() {
+        playTimer?.invalidate()
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self, let p = player else { return }
+            guard p.isPlaying else { playTimer?.invalidate(); playTimer = nil; return }
+            markPlayhead(p.currentTime)
+        }
+        RunLoop.main.add(t, forMode: .common)
+        playTimer = t
+    }
+
+    /// 지금 재생 위치의 줄에 표시를 옮기고 화면 안으로 끌어온다. 이미 보이는 줄은 움직이지
+    /// 않는다(block:'nearest') — 읽는 사람 눈앞에서 글이 튀면 안 된다.
+    private func markPlayhead(_ seconds: Double) {
+        web?.evaluateJavaScript("""
+        (function(t){
+          var els=document.querySelectorAll('.ln2[data-at]'),pick=null;
+          for(var i=0;i<els.length;i++){ if(parseFloat(els[i].getAttribute('data-at'))<=t) pick=els[i]; }
+          var prev=document.querySelector('.ln2.now');
+          if(prev!==pick){ if(prev)prev.classList.remove('now');
+            if(pick){pick.classList.add('now');pick.scrollIntoView({block:'nearest'});} }
+        })(\(seconds))
+        """, completionHandler: nil)
+    }
+
+    /// 지금 고른 줄. 재생은 이 줄의 오디오를 쓴다.
+    private func selectedEntry() -> LibraryEntry? {
+        guard let key = state.selectedKey, let sep = key.lastIndex(of: "~"),
+              let i = Int(key[key.index(after: sep)...]) else { return nil }
+        let day = String(key[key.startIndex..<sep])
+        let days = scanForWindow()
+        guard let d = days.first(where: { $0.day == day }), i < d.entries.count else { return nil }
+        return d.entries[i]
+    }
 }
