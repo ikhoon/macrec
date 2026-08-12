@@ -9,6 +9,7 @@ struct WebLibraryState: Equatable {
     var monthMode = false
     var digestOnly = false
     var selectedKey: String?
+    var query = ""
 }
 
 /// 이벤트 하나가 상태를 어떻게 바꾸는지. 순수 함수라서 창을 띄우지 않고 통째로 시험할 수 있고,
@@ -28,6 +29,11 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
         // 필터가 걸리면 고른 줄이 목록에서 사라질 수 있다. 사라진 줄을 계속 고른 채로 두면
         // 오른쪽에는 목록에 없는 문서가 남는다.
         if only { n.selectedKey = nil }
+    case .find(let q):
+        n.query = q
+        // 검색이 바뀌면 고른 줄이 결과에서 사라질 수 있다. 사라진 줄을 고른 채로 두면 오른쪽에
+        // 목록에 없는 문서가 남는다 — 필터와 같은 이유다.
+        if q != s.query { n.selectedKey = nil }
     case .set, .seek, .live:
         return (n, false)   // 옵션 저장·탐색·세션 토글은 부르는 쪽이 처리한다
     }

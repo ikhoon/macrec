@@ -60,10 +60,19 @@ enum WebChrome {
           color:var(--dim);cursor:default;margin-left:auto}
     .chip:hover{border-color:#3E3E46;color:var(--tm)}
     .chip.on{background:var(--sigbg);border-color:var(--sigbg);color:var(--sig);font-weight:600}
+    .srow{display:flex;align-items:center;gap:6px;padding:9px 15px 0}
+    .sfield{flex:1;min-width:0;background:var(--seg);border:1px solid transparent;border-radius:7px;
+            color:var(--tx2);font:12.5px -apple-system,sans-serif;padding:6px 9px;outline:none}
+    .sfield::placeholder{color:#5A5A64}
+    .sfield:focus{border-color:#3E3E46;background:#232327}
+    .sclear{color:var(--dim);font-size:15px;padding:0 4px;cursor:default}
+    .sclear:hover{color:var(--tx)}
+    .sn{display:block;font-style:normal;font-size:11.5px;color:var(--dim);margin-top:2px;
+        white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .rows{overflow-y:auto;flex:1;min-height:0;padding-bottom:12px}
     .day{font:600 11px/1 -apple-system,sans-serif;letter-spacing:.02em;
          padding:18px 17px 8px;color:var(--dim);position:sticky;top:0;background:var(--bg)}
-    .row{display:flex;align-items:baseline;gap:11px;padding:9px 17px;min-width:0;cursor:default;
+    .row{display:flex;align-items:flex-start;gap:11px;padding:9px 17px;min-width:0;cursor:default;
          border-left:2px solid transparent}
     .row .n{font-size:13.5px}
     .row:hover{background:#1D1D21}
@@ -72,7 +81,8 @@ enum WebChrome {
     .row .t b{font-size:14.5px;font-weight:500;color:var(--tm)}
     .row .t i{font-style:normal;color:#5A5A64;margin:0 .5px}
     .row .t.notime{visibility:hidden}
-    .row .n{color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .row .n{color:var(--tx2);min-width:0;overflow:hidden}
+    .row .n{white-space:nowrap;text-overflow:ellipsis}
     .row.on{background:var(--sel);border-left-color:var(--sig)}
     .row.on .n{color:var(--tx)} .row.on .t{color:var(--sig)}
     .listempty{padding:40px 20px;text-align:center;color:var(--dim);font-size:12.5px}
@@ -255,7 +265,7 @@ enum WebChrome {
     ///
     ///  - 목록/월은 세그먼트. 둘 중 하나는 반드시 켜져 있는 진짜 배타 선택이다.
     ///  - 요약만은 토글 칩 하나. 눌려 있거나 아니거나이고, 꺼진 상태에 이름을 주지 않는다.
-    static func listHeader(monthMode: Bool, digestOnly: Bool) -> String {
+    static func listHeader(monthMode: Bool, digestOnly: Bool, query: String = "") -> String {
         """
         <div class="lhead">
           <span class="seg">
@@ -265,6 +275,21 @@ enum WebChrome {
           <a class="chip\(digestOnly ? " on" : "")" href="macrec-scope:\(digestOnly ? "all" : "digest")"
              role="switch" aria-checked="\(digestOnly)">요약만</a>
         </div>
+        \(searchRow(query))
+        """
+    }
+
+    /// 검색은 자기 줄을 쓴다. 좁은 컬럼에서 같은 줄에 끼우면 보기 전환과 필터를 밀어내고,
+    /// 찾는 중에 그 둘을 못 쓰게 된다.
+    static func searchRow(_ query: String) -> String {
+        let clear = query.isEmpty ? ""
+            : "<a class=\"sclear\" href=\"macrec-find:\" title=\"지우기\" aria-label=\"검색 지우기\">×</a>"
+        return """
+        <form class="srow" action="macrec-find:" method="get">
+          <input class="sfield" type="search" name="q" value="\(esc(query))"
+                 placeholder="제목과 본문에서 찾기" autocomplete="off" spellcheck="false">
+          \(clear)
+        </form>
         """
     }
 
@@ -289,7 +314,9 @@ extension WebChrome {
     /// 그러면 자리를 못 찾아 문서가 빈 채로 남는다 — 클릭 프로브가 잡은 실제 결함이다.
     static func rowKey(day: String, index: Int) -> String { "\(day)~\(index)" }
 
-    static func listRows(_ days: [LibraryDay], selectedKey: String?, today: String, yesterday: String) -> String {
+    static func listRows(_ days: [LibraryDay], selectedKey: String?, today: String, yesterday: String,
+                         snippets: [URL: String] = [:]) -> String
+    {
         guard !days.isEmpty else { return "<div class=\"listempty\">아직 아무것도 없습니다.<br>회의가 녹음되면 여기에 쌓입니다.</div>" }
         var out = "<div class=\"rows\">"
         for day in days {
@@ -300,7 +327,9 @@ extension WebChrome {
                 let on = selectedKey == key ? " on" : ""
                 let name = e.kind == .digest ? "일간 다이제스트" : (e.title ?? "(제목 없음)")
                 out += "<a class=\"row\(on)\" href=\"macrec-open:\(esc(key))\" title=\"\(esc(spec.text))\">"
-                    + rowTime(e.time) + "<span class=\"n\">\(esc(name))</span></a>"
+                    + rowTime(e.time) + "<span class=\"n\">\(esc(name))"
+                    + (snippets[e.url].map { "<i class=\"sn\">\(esc($0))</i>" } ?? "")
+                    + "</span></a>"
             }
         }
         return out + "</div>"
@@ -333,7 +362,8 @@ extension WebChrome {
     static func libraryPage(section: String = "library", days: [LibraryDay], selectedKey: String?, body: String?,
                             today: String, yesterday: String,
                             capture: (title: String, level: String)?,
-                            monthMode: Bool = false, digestOnly: Bool = false) -> String
+                            monthMode: Bool = false, digestOnly: Bool = false,
+                            query: String = "", snippets: [URL: String] = [:]) -> String
     {
         let doc = body ?? "<div class=\"blank\">왼쪽에서 하나 고르세요.</div>"
         // 목록 컬럼은 라이브러리의 것이다. Status/Live에서는 내려가고 본문이 그 폭까지 쓴다.
@@ -345,8 +375,9 @@ extension WebChrome {
                 + "<main class=\"doc\">\(doc)</main>"
         }
         return page(rail: rail(section: "library", capture: capture),
-                    list: listHeader(monthMode: monthMode, digestOnly: digestOnly)
-                        + listRows(days, selectedKey: selectedKey, today: today, yesterday: yesterday),
+                    list: listHeader(monthMode: monthMode, digestOnly: digestOnly, query: query)
+                        + listRows(days, selectedKey: selectedKey, today: today, yesterday: yesterday,
+                                   snippets: snippets),
                     doc: doc)
     }
 }

@@ -139,7 +139,30 @@ extension WebWindow {
     }
 
     private func buildPage() -> String {
-        let days = scanForWindow()
+        let all = scanForWindow()
+        // 검색은 제목과 본문 둘 다. 본문은 검색어가 있을 때만 읽는다 — 빈 검색에 라이브러리 전체를
+        // 읽으면 창을 열 때마다 디스크를 훑는다.
+        var bodies: [URL: String] = [:]
+        var snippets: [URL: String] = [:]
+        let q = state.query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty {
+            for e in all.flatMap(\.entries) {
+                guard let text = try? String(contentsOf: e.url, encoding: .utf8) else { continue }
+                bodies[e.url] = text.lowercased()
+            }
+        }
+        // 필터는 이미 있는 순수 함수를 쓴다 — 목록을 고르는 규칙을 두 번 선언하면 두 창이 서로
+        // 다른 결과를 보여주게 된다.
+        let days = libraryFiltered(all, filter: q,
+                                   onlyKind: state.digestOnly ? .digest : nil,
+                                   content: bodies)
+        if !q.isEmpty {
+            // 스니펫은 본문에만 걸린 행에 붙인다 — 제목이 맞은 행은 이유가 이미 보인다.
+            for e in days.flatMap(\.entries) where !libraryMetadataMatches(e, filter: q) {
+                if let text = try? String(contentsOf: e.url, encoding: .utf8),
+                   let sn = searchSnippet(text, term: q) { snippets[e.url] = sn }
+            }
+        }
         let opt = { (k: String) in viewChoice(viewOption(key: k)!, saved: Pref.d.string(forKey: k)) }
         let today = Self.dayString(Date())
         let yesterday = Self.dayString(Date().addingTimeInterval(-86400))
@@ -158,7 +181,8 @@ extension WebWindow {
                                      selectedKey: state.selectedKey, body: body,
                                      today: today, yesterday: yesterday,
                                      capture: captureLine(), monthMode: state.monthMode,
-                                     digestOnly: state.digestOnly)
+                                     digestOnly: state.digestOnly, query: state.query,
+                                     snippets: snippets)
     }
 
     /// 자리로 지목한 줄을 찾는다. 없으면 nil — 필터가 바뀌어 사라진 줄을 계속 그리지 않는다.
@@ -273,7 +297,16 @@ extension WebWindow {
         guard let key = state.selectedKey, let sep = key.lastIndex(of: "~"),
               let i = Int(key[key.index(after: sep)...]) else { return nil }
         let day = String(key[key.startIndex..<sep])
-        let days = scanForWindow()
+        let q = state.query.trimmingCharacters(in: .whitespaces)
+        var bodies: [URL: String] = [:]
+        if !q.isEmpty {
+            for e in scanForWindow().flatMap(\.entries) {
+                if let t = try? String(contentsOf: e.url, encoding: .utf8) { bodies[e.url] = t.lowercased() }
+            }
+        }
+        // 자리 번호는 화면에 보이는 목록 기준이다. 필터를 무시하고 세면 다른 줄의 오디오를 튼다.
+        let days = libraryFiltered(scanForWindow(), filter: q,
+                                   onlyKind: state.digestOnly ? .digest : nil, content: bodies)
         guard let d = days.first(where: { $0.day == day }), i < d.entries.count else { return nil }
         return d.entries[i]
     }

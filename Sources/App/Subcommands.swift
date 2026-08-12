@@ -552,7 +552,11 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     NSApplication.shared.setActivationPolicy(.accessory)
     let days = libraryFixtureDays()
     let html = WebChrome.libraryPage(days: days, selectedKey: nil, body: nil,
-                                     today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
+                                     today: "2026-03-02", yesterday: "2026-03-01", capture: nil,
+                                     query: "롤아웃",
+                                     snippets: days.flatMap(\.entries).first.map {
+                                         [$0.url: "…배포 계획 초안 — alex…"]
+                                     } ?? [:])
     let probe = ClickProbe()
     // 각 컨트롤을 CSS 선택자로 집어 실제 click()을 부른다.
     let targets: [(String, String)] = [
@@ -565,6 +569,7 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     // 반복된 결함이고, 이 목록이 그 방어선이다.
     let sectionTargets = [("라이브 켜기", ".lbar .chip")]
     let docTargets = [("스탬프 seek", "a.t")]
+    // 검색 필드는 form submit이라 click이 아니라 submit을 일으켜야 실제 경로를 탄다.
     probe.run(html: html, targets: targets)
     // Live 섹션은 목록 컬럼이 없는 다른 페이지라 따로 싣는다.
     let live = WebChrome.libraryPage(section: "live", days: [], selectedKey: nil,
@@ -579,7 +584,9 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
                                     today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
     let probe3 = ClickProbe()
     probe3.run(html: doc, targets: docTargets)
-    exit(probe.failed || probe2.failed || probe3.failed ? 1 : 0)
+    let probe4 = ClickProbe()
+    probe4.run(html: html, targets: [("검색 제출", "form.srow")])
+    exit(probe.failed || probe2.failed || probe3.failed || probe4.failed ? 1 : 0)
 }
 
 /// 오프스크린 웹뷰 + 델리게이트. 창을 띄우지 않고도 네비게이션 정책까지 실제로 탄다.
@@ -598,7 +605,11 @@ final class ClickProbe: NSObject, WKNavigationDelegate {
         guard loaded else { print("web-click: 페이지가 실리지 않았다"); failed = true; return }
         for (name, selector) in targets {
             got = nil
-            web.evaluateJavaScript("document.querySelector('\(selector)')?.click(); 1", completionHandler: nil)
+            // form은 click이 아니라 submit이 실제 경로다 — 사용자가 Enter를 치는 것과 같게.
+            let js = selector == "form.srow"
+                ? "var f=document.querySelector('form.srow'); f.q.value='검색어'; f.submit(); 1"
+                : "document.querySelector('\(selector)')?.click(); 1"
+            web.evaluateJavaScript(js, completionHandler: nil)
             pump { self.got != nil }
             if let e = got {
                 print("web-click: \(name) ✓ \(e)")
