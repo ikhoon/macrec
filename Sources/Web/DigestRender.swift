@@ -282,6 +282,31 @@ extension WebChrome {
     }
 }
 
+// MARK: - 문서 머리 (Export / 삭제)
+
+extension WebChrome {
+    /// 문서 위의 행동 줄. 삭제는 확인을 기다리는 동안에만 "지웁니다"가 존재한다 — 확인을 거치지
+    /// 않은 삭제 버튼은 화면에 아예 없으므로, 실수로 누를 버튼 자체가 없다.
+    static func docActions(rowKey: String, canExport: Bool, pendingDelete: Bool) -> String {
+        if pendingDelete {
+            return """
+            <div class="dact warn">
+              <span class="dwarn">이 녹음과 딸린 파일을 휴지통으로 보냅니다. 되돌릴 수 없습니다.</span>
+              <a class="chip danger" href="macrec-delete-do:\(esc(rowKey))">지웁니다</a>
+              <a class="chip" href="macrec-delete-no:">그만두기</a>
+            </div>
+            """
+        }
+        let export = canExport
+            ? "<a class=\"chip\" href=\"macrec-export:\(esc(rowKey))\">내보내기</a>" : ""
+        return """
+        <div class="dact">\(export)
+          <a class="chip" href="macrec-delete-ask:\(esc(rowKey))">삭제…</a>
+        </div>
+        """
+    }
+}
+
 // MARK: - Status / Live
 
 extension WebChrome {

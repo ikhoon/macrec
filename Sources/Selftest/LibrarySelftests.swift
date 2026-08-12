@@ -74,6 +74,25 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                       && !applyWebEvent(.set(key: "webDigestView", id: "space"), to: st).redraw
                       && applyWebEvent(.go(section: "status"), to: st).redraw)
         }
+        // 삭제는 확인을 거치지 않으면 일어나지 않는다. 이건 화면 규칙이 아니라 상태 규칙이어야
+        // 한다 — 페이지가 낡았거나 옛 주소가 도착해도 파일이 사라지면 안 된다.
+        do {
+            var st = WebLibraryState()
+            st.selectedKey = "2026-03-02~1"
+            // 확인 없이 온 삭제는 아무것도 바꾸지 않는다.
+            let bare = applyWebEvent(.delete(rowKey: "2026-03-02~1"), to: st)
+            check("삭제: 확인을 거치지 않은 삭제는 통하지 않는다",
+                  bare.state.selectedKey == "2026-03-02~1" && !bare.redraw)
+            // 확인 → 삭제만 통한다.
+            let asked = applyWebEvent(.confirmDelete(rowKey: "2026-03-02~1"), to: st).state
+            check("삭제: 확인을 거친 줄만 지워진다",
+                  asked.pendingDelete == "2026-03-02~1"
+                      && applyWebEvent(.delete(rowKey: "2026-03-02~1"), to: asked).state.pendingDelete == nil
+                      // 다른 줄을 지우라는 주소는 확인이 걸려 있어도 통하지 않는다
+                      && applyWebEvent(.delete(rowKey: "2026-03-02~9"), to: asked).state.selectedKey
+                      == "2026-03-02~1"
+                      && applyWebEvent(.cancelDelete, to: asked).state.pendingDelete == nil)
+        }
         // 페이지가 보낼 수 있는 것만 앱에 도달한다. 모르는 주소가 통과하면 조용히 아무 일도
         // 안 하는 링크가 되고, 그게 이 앱에서 반복된 결함이다.
         check("웹 이벤트: 아는 주소만 이벤트가 되고 나머지는 통과하지 못한다",

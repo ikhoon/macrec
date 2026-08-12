@@ -148,6 +148,13 @@ enum WebChrome {
     .strip .ticks u{position:absolute;transform:translateX(-50%);text-decoration:none;
                     font:10.5px ui-monospace,Menlo,monospace;color:#5A5A64;font-variant-numeric:tabular-nums}
 
+    /* ---- 문서 머리의 행동 ---- */
+    .dact{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin:-14px 0 18px}
+    .dact.warn{justify-content:flex-start;background:#241C1C;border:1px solid #3A2A2A;
+               border-radius:9px;padding:11px 13px;margin:0 0 20px}
+    .dwarn{font-size:12.5px;color:var(--tm);margin-right:auto}
+    .chip.danger{background:var(--bad);border-color:var(--bad);color:#17171A;font-weight:600}
+
     /* ---- 월 그리드: 주 구분선만, 세로선 없음 ---- */
     .month{padding:34px 30px 40px}
     .mhead{display:flex;align-items:center;gap:10px;margin-bottom:18px}

@@ -89,6 +89,10 @@ enum WebEvent: Equatable {
     case seek(seconds: Double)         // 트랜스크립트 스탬프
     case live(start: Bool)             // 라이브 자막 켜기/끄기
     case find(query: String)           // 검색어 (빈 문자열 = 지우기)
+    case export(rowKey: String)        // 트랜스크립트를 파일로
+    case confirmDelete(rowKey: String) // 삭제 확인을 띄운다 (아직 지우지 않는다)
+    case delete(rowKey: String)        // 확인을 거친 삭제
+    case cancelDelete                  // 확인을 물린다
     case month(String)                 // 그리드가 보여줄 달 "yyyy-MM"
     case day(String)                   // 그 날의 목록으로 ("+N" 넘침)
 }
@@ -114,6 +118,12 @@ func webEvent(_ url: URL) -> WebEvent? {
         let q = URLComponents(string: url.absoluteString)?
             .queryItems?.first { $0.name == "q" }?.value ?? ""
         return .find(query: q)
+    case "macrec-export": return body.isEmpty ? nil : .export(rowKey: String(body))
+    // 삭제는 두 주소로 나뉜다. 하나는 확인을 띄우고, 하나는 확인을 거친 뒤에만 나온다.
+    // 한 주소로 합치면 "정말?"을 건너뛴 삭제가 언제든 가능해진다.
+    case "macrec-delete-ask": return body.isEmpty ? nil : .confirmDelete(rowKey: String(body))
+    case "macrec-delete-do": return body.isEmpty ? nil : .delete(rowKey: String(body))
+    case "macrec-delete-no": return .cancelDelete
     case "macrec-month":
         // "yyyy-MM"만 받는다. 모양이 아닌 것을 그대로 그리드에 넘기면 빈 달이 조용히 뜬다.
         let m = String(body)

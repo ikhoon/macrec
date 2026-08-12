@@ -126,6 +126,15 @@ extension WebWindow {
                 seek(to: at)
                 return
             }
+            if case .export(let key) = e {
+                exportTranscript(rowKey: key)
+                return
+            }
+            // 삭제는 상태가 먼저 허락해야 파일을 건드린다. applyWebEvent가 확인을 안 거친 삭제를
+            // 걸러내므로, 여기서 다시 판단하지 않고 그 결과만 따른다 — 두 곳에서 판단하면 갈라진다.
+            if case .delete(let key) = e, state.pendingDelete == key {
+                trashEntry(rowKey: key)
+            }
             if case .live(let start) = e {    // 세션 토글은 앱이 갖고 있다
                 onToggleLive?(start)
                 reload()
@@ -172,10 +181,12 @@ extension WebWindow {
             body = WebChrome.statusHTML(rows, hero: healthHero(rows))
         } else if state.section == "live" {
             body = WebChrome.liveHTML(active: liveIsActive?() ?? false, lines: liveLinesHTML?() ?? "")
-        } else if let e = entry(for: state.selectedKey, in: days) {
-            body = documentHTML(for: e, stampElapsed: opt("webStampStyle") == "elapsed",
-                                showSilence: opt("webShowSilence") == "on",
-                                digestView: opt("webDigestView"))
+        } else if let e = entry(for: state.selectedKey, in: days), let key = state.selectedKey {
+            body = WebChrome.docActions(rowKey: key, canExport: libraryExportEnabled(e.kind),
+                                        pendingDelete: state.pendingDelete == key)
+                + documentHTML(for: e, stampElapsed: opt("webStampStyle") == "elapsed",
+                               showSilence: opt("webShowSilence") == "on",
+                               digestView: opt("webDigestView"))
         }
         // 월 모드면 그리드를 만들어 넘긴다. 그리드는 필터 이전의 전체를 본다 — 달력이 그날의
         // 존재 자체를 보여주는 화면이라, 검색어에 걸린 것만 남기면 빈 달처럼 읽힌다.
@@ -316,6 +327,55 @@ extension WebWindow {
         let days = libraryFiltered(scanForWindow(), filter: q,
                                    onlyKind: state.digestOnly ? .digest : nil, content: bodies)
         guard let d = days.first(where: { $0.day == day }), i < d.entries.count else { return nil }
+        return d.entries[i]
+    }
+}
+
+// MARK: - 내보내기 / 삭제
+
+extension WebWindow {
+    /// 트랜스크립트를 파일로. 형식 변환은 이미 있는 순수 함수를 쓴다 — 같은 규칙을 두 번
+    /// 선언하면 두 창이 다른 파일을 뱉는다.
+    func exportTranscript(rowKey: String) {
+        guard let e = entryByKey(rowKey), let text = try? String(contentsOf: e.url, encoding: .utf8) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = e.url.deletingPathExtension().lastPathComponent + ".md"
+        panel.allowedContentTypes = []
+        panel.begin { r in
+            guard r == .OK, let url = panel.url else { return }
+            // 확장자가 곧 형식이다 — 파일 이름을 .srt로 바꾸면 자막이 나온다. 형식 목록은
+            // TranscriptExportFormat 하나뿐이므로 새 형식이 생기면 여기 자동으로 따라온다.
+            let fmt = TranscriptExportFormat.allCases.first { $0.ext == url.pathExtension.lowercased() }
+                ?? .markdown
+            let start = e.time.flatMap(transcriptStartSeconds)
+            // 자막은 시작 시각이 있어야 만들 수 있다. 못 만들 형식이면 그 이유를 말하고 멈춘다 —
+            // 조용히 빈 파일을 쓰는 것이 제일 나쁘다.
+            if let issue = transcriptExportIssue(text, format: fmt) {
+                let a = NSAlert()
+                a.messageText = "내보내지 못했습니다"
+                a.informativeText = issue
+                a.runModal()
+                return
+            }
+            let out = transcriptExportContent(text, format: fmt, startSeconds: start)
+            try? out.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// 녹음과 딸린 파일을 휴지통으로. 지우지 않고 옮긴다 — 되돌릴 방법을 OS가 이미 갖고 있다.
+    func trashEntry(rowKey: String) {
+        guard let e = entryByKey(rowKey) else { return }
+        stopPlayback()
+        for url in [e.url, e.summaryURL, e.audioURL].compactMap({ $0 }) {
+            try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        }
+        reload()
+    }
+
+    private func entryByKey(_ key: String) -> LibraryEntry? {
+        guard let sep = key.lastIndex(of: "~"), let i = Int(key[key.index(after: sep)...]) else { return nil }
+        let day = String(key[key.startIndex..<sep])
+        guard let d = scanForWindow().first(where: { $0.day == day }), i < d.entries.count else { return nil }
         return d.entries[i]
     }
 }

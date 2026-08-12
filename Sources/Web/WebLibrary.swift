@@ -12,6 +12,9 @@ struct WebLibraryState: Equatable {
     var query = ""
     var month = ""          // 그리드가 보여줄 달 (빈 값 = 가장 최근 데이터의 달)
     var dayFilter: String?  // "+N"으로 좁힌 하루
+    /// 삭제 확인을 기다리는 줄. nil이 아닌 동안만 "지웁니다" 버튼이 존재한다 — 확인을 거치지
+    /// 않은 삭제 버튼은 화면에 아예 없다.
+    var pendingDelete: String?
 }
 
 /// 이벤트 하나가 상태를 어떻게 바꾸는지. 순수 함수라서 창을 띄우지 않고 통째로 시험할 수 있고,
@@ -44,6 +47,18 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
         // 목록이므로, 달력에 남겨두면 넘친 항목을 볼 방법이 없다.
         n.dayFilter = d
         n.monthMode = false
+    case .confirmDelete(let key):
+        n.pendingDelete = key
+    case .cancelDelete:
+        n.pendingDelete = nil
+    case .delete(let key):
+        // 확인을 거치지 않은 삭제는 상태를 바꾸지 않는다. 페이지가 낡아 옛 주소를 보내도,
+        // 다른 줄을 고른 뒤 옛 확인이 도착해도 지워지지 않는다.
+        guard n.pendingDelete == key else { return (n, false) }
+        n.pendingDelete = nil
+        n.selectedKey = nil
+    case .export:
+        return (n, false)
     case .set, .seek, .live:
         return (n, false)   // 옵션 저장·탐색·세션 토글은 부르는 쪽이 처리한다
     }

@@ -601,7 +601,22 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
                                               today: "2026-03-02", selectedKey: nil))
     let probe5 = ClickProbe()
     probe5.run(html: monthPage, targets: [("월 칩", ".mchip"), ("달 이동", ".mnav")])
-    exit([probe, probe2, probe3, probe4, probe5].contains { $0.failed } ? 1 : 0)
+    // 문서 머리의 행동. 삭제 확인 전/후 두 화면을 각각 눌러본다 — 확인 화면의 "지웁니다"가
+    // 실제로 도는지는 그 화면을 그려봐야 안다.
+    let key = WebChrome.rowKey(day: days[0].day, index: 1)
+    let actPage = WebChrome.libraryPage(days: days, selectedKey: key,
+                                        body: WebChrome.docActions(rowKey: key, canExport: true,
+                                                                   pendingDelete: false) + "<p>본문</p>",
+                                        today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
+    let askPage = WebChrome.libraryPage(days: days, selectedKey: key,
+                                        body: WebChrome.docActions(rowKey: key, canExport: true,
+                                                                   pendingDelete: true) + "<p>본문</p>",
+                                        today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
+    let probe6 = ClickProbe()
+    probe6.run(html: actPage, targets: [("내보내기", ".dact .chip"), ("삭제 묻기", ".dact .chip:last-child")])
+    let probe7 = ClickProbe()
+    probe7.run(html: askPage, targets: [("지웁니다", ".chip.danger"), ("그만두기", ".dact.warn .chip:last-child")])
+    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7].contains { $0.failed } ? 1 : 0)
 }
 
 /// 오프스크린 웹뷰 + 델리게이트. 창을 띄우지 않고도 네비게이션 정책까지 실제로 탄다.
