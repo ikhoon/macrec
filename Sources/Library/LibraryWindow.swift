@@ -242,7 +242,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
 
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
 
-    private func scanReal() -> [LibraryDay] {
+    /// 두 창이 같은 라이브러리를 봐야 하므로 스캔은 하나뿐이다 — 새 웹 창도 이것을 쓴다.
+    func scanReal() -> [LibraryDay] {
         let roots = libraryRoots(
             transcripts: Pref.str(Pref.txtDir, "MR_TRANSCRIPTS_DIR",
                                   NSHomeDirectory() + "/Documents/macrec/transcripts"),

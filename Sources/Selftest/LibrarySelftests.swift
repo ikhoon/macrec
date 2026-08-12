@@ -53,6 +53,27 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && viewSetEvent(URL(string: "macrec-set:webDigestView/cards")!) == nil
                   && viewSetEvent(URL(string: "macrec-set:nosuch/space")!) == nil
                   && viewSetEvent(URL(string: "macrec-open:x")!) == nil)
+        // 상태 전이: 창이 그리는 값과 이벤트가 바꾸는 값이 하나여야 "화면은 A인데 눌러보니 B"가
+        // 안 생긴다. redraw 여부까지 여기서 답한다 — 부르는 쪽이 판단하면 갈라진다.
+        do {
+            var st = WebLibraryState()
+            st.selectedKey = "2026-03-02#1"
+            // 목록의 줄을 누르는 것은 라이브러리로 가겠다는 뜻이다(Status에서 눌러도).
+            var away = st; away.section = "status"
+            let opened = applyWebEvent(.open(rowKey: "2026-03-02#2"), to: away)
+            check("웹 상태: 줄을 열면 선택이 옮겨가고 라이브러리로 돌아온다",
+                  opened.state.selectedKey == "2026-03-02#2" && opened.state.section == "library"
+                      && opened.redraw)
+            // 요약만 필터가 걸리면 고른 줄이 목록에서 사라질 수 있다 — 사라진 줄을 고른 채로 두면
+            // 오른쪽에 목록에 없는 문서가 남는다.
+            let scoped = applyWebEvent(.scope(digestOnly: true), to: st)
+            check("웹 상태: 요약만을 켜면 선택을 놓는다", scoped.state.selectedKey == nil && scoped.redraw)
+            // 같은 값으로 다시 눌러도 다시 그리지 않는다 — 매번 통째로 다시 실으면 스크롤이 튄다.
+            check("웹 상태: 바뀐 게 없으면 다시 그리지 않는다",
+                  !applyWebEvent(.go(section: "library"), to: st).redraw
+                      && !applyWebEvent(.set(key: "webDigestView", id: "space"), to: st).redraw
+                      && applyWebEvent(.go(section: "status"), to: st).redraw)
+        }
         // 페이지가 보낼 수 있는 것만 앱에 도달한다. 모르는 주소가 통과하면 조용히 아무 일도
         // 안 하는 링크가 되고, 그게 이 앱에서 반복된 결함이다.
         check("웹 이벤트: 아는 주소만 이벤트가 되고 나머지는 통과하지 못한다",

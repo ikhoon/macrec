@@ -1,0 +1,35 @@
+import Foundation
+
+// MARK: - 창이 보는 상태 하나 (DESIGN-web-window.md §4)
+
+/// 창에 무엇이 떠 있는지. 창은 이 값을 그리기만 하고, 이벤트는 이 값을 바꾸기만 한다.
+/// 두 갈래로 나뉘면 "화면은 A인데 눌러보니 B" 같은 어긋남이 생긴다 — 이 앱에서 반복된 결함이다.
+struct WebLibraryState: Equatable {
+    var section = "library"
+    var monthMode = false
+    var digestOnly = false
+    var selectedKey: String?
+}
+
+/// 이벤트 하나가 상태를 어떻게 바꾸는지. 순수 함수라서 창을 띄우지 않고 통째로 시험할 수 있고,
+/// 화면을 다시 그려야 하는지도 여기서 같이 답한다 — 부르는 쪽이 판단하면 갈라진다.
+func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibraryState, redraw: Bool) {
+    var n = s
+    switch e {
+    case .open(let key):
+        n.selectedKey = key
+        n.section = "library"   // 목록의 줄을 누르는 것은 라이브러리로 가겠다는 뜻이다
+    case .go(let section):
+        n.section = section
+    case .view(let month):
+        n.monthMode = month
+    case .scope(let only):
+        n.digestOnly = only
+        // 필터가 걸리면 고른 줄이 목록에서 사라질 수 있다. 사라진 줄을 계속 고른 채로 두면
+        // 오른쪽에는 목록에 없는 문서가 남는다.
+        if only { n.selectedKey = nil }
+    case .set, .seek:
+        return (n, false)   // 옵션 저장과 탐색은 부르는 쪽이 처리한다
+    }
+    return (n, n != s)
+}

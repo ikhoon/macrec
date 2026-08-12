@@ -16,6 +16,11 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     var pageSource: (() -> String)?
     /// 페이지가 돌려보낸 이벤트. 창이 스스로 해석하지 않는다 — 무엇을 할지는 앱이 정한다.
     var onEvent: ((WebEvent) -> Void)?
+    /// 창이 보는 상태 하나. 그리는 쪽과 바꾸는 쪽이 이 값을 공유한다.
+    var state = WebLibraryState()
+    /// 라이브러리 스캔과 상태 표시는 앱이 넣어준다 — 창이 파일 시스템을 직접 알 이유가 없다.
+    var scanForWindow: () -> [LibraryDay] = { [] }
+    var healthSample: (() -> HealthInputs)?
 
     var isVisible: Bool { window?.isVisible ?? false }
 
@@ -94,4 +99,91 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     }
 
     func windowWillClose(_: Notification) {}
+}
+
+// MARK: - 실제 데이터에 물리기
+
+extension WebWindow {
+    /// 창을 라이브러리에 물린다. 상태는 한 곳(WebLibraryState)에 있고, 이벤트는 그 상태를 바꾸거나
+    /// Pref에 저장한 뒤 다시 그린다. 무엇을 그릴지 아는 쪽과 언제 그릴지 아는 쪽이 갈리지 않는다.
+    func wireLibrary() {
+        pageSource = { [weak self] in self?.buildPage() ?? "" }
+        onEvent = { [weak self] e in
+            guard let self else { return }
+            if case .set(let key, let id) = e {
+                Pref.d.set(id, forKey: key)   // 표에 있는 값만 여기 도달한다(webEvent가 거른다)
+                reload()
+                return
+            }
+            if case .seek = e { return }      // 재생은 아직 — 붙는 자리는 여기다
+            let next = applyWebEvent(e, to: state)
+            state = next.state
+            if next.redraw { reload() }
+        }
+    }
+
+    private func buildPage() -> String {
+        let days = scanForWindow()
+        let opt = { (k: String) in viewChoice(viewOption(key: k)!, saved: Pref.d.string(forKey: k)) }
+        let today = Self.dayString(Date())
+        let yesterday = Self.dayString(Date().addingTimeInterval(-86400))
+        var body: String?
+        if let e = entry(for: state.selectedKey, in: days) {
+            body = documentHTML(for: e, stampElapsed: opt("webStampStyle") == "elapsed",
+                                showSilence: opt("webShowSilence") == "on",
+                                digestView: opt("webDigestView"))
+        }
+        return WebChrome.libraryPage(days: days, selectedKey: state.selectedKey, body: body,
+                                     today: today, yesterday: yesterday,
+                                     capture: captureLine(), monthMode: state.monthMode,
+                                     digestOnly: state.digestOnly)
+    }
+
+    /// 자리로 지목한 줄을 찾는다. 없으면 nil — 필터가 바뀌어 사라진 줄을 계속 그리지 않는다.
+    private func entry(for key: String?, in days: [LibraryDay]) -> LibraryEntry? {
+        guard let key, let hash = key.firstIndex(of: "#"),
+              let i = Int(key[key.index(after: hash)...]) else { return nil }
+        let day = String(key[key.startIndex..<hash])
+        guard let d = days.first(where: { $0.day == day }), i < d.entries.count else { return nil }
+        return d.entries[i]
+    }
+
+    /// 다이제스트는 사이드카가 있으면 공간안으로, 없으면 원래 마크다운으로. 사이드카는 러너가
+    /// 나중에 붙이므로 "아직 없음"이 정상 상태다 — 그때 빈 화면을 보이면 안 된다.
+    private func documentHTML(for e: LibraryEntry, stampElapsed: Bool, showSilence: Bool,
+                              digestView: String) -> String
+    {
+        guard let text = try? String(contentsOf: e.url, encoding: .utf8) else {
+            return "<div class=\"blank\">파일을 읽지 못했습니다.</div>"
+        }
+        if e.kind == .digest, digestView != "text",
+           let side = try? String(contentsOfFile: structuredSidecarPath(digestPath: e.url.path), encoding: .utf8),
+           let model = parseDigestSidecar(side)
+        {
+            return WebChrome.digestSpaceHTML(model)
+        }
+        let start = e.time.flatMap(transcriptStartSeconds) ?? 0
+        let score = WebChrome.scoreHTML(text, startSeconds: start,
+                                        elapsed: stampElapsed, showSilence: showSilence)
+        return score.isEmpty ? WebDetail.renderBody(text, baseURL: e.url) : score
+    }
+
+    private func captureLine() -> (title: String, level: String)? {
+        guard let rows = healthSample.map({ todayHealth($0()) }),
+              let c = rows.first(where: { $0.group == "Capture" }) else { return nil }
+        return ("\(c.title) · \(c.detail)", c.level == .ok ? "ok" : (c.level == .warn ? "warn" : "bad"))
+    }
+
+    static func dayString(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: d)
+    }
+}
+
+/// "14:00" → 초. 트랜스크립트 스탬프의 기준점이다.
+func transcriptStartSeconds(_ hhmm: String) -> Int? {
+    let p = hhmm.split(separator: ":")
+    guard p.count == 2, let h = Int(p[0]), let m = Int(p[1]) else { return nil }
+    return h * 3600 + m * 60
 }
