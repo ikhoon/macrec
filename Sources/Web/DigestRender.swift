@@ -126,19 +126,14 @@ extension WebChrome {
     /// 공간안. 테두리로 나누지 않고 여백으로 묶는다 — 날짜 48px과 라벨 10.5px의 차이가 시선 순서를
     /// 만들고, 결정은 넓은 열 / 할 일은 좁은 열로 갈라 위아래로만 읽히지 않게 한다.
     static func digestSpaceHTML(_ m: DigestModel) -> String {
-        let place = dayStripPlacement(m.meetings)
-        let bars = zip(m.meetings, place).map { mt, p in
-            "<i class=\"b\(p.long ? " long" : "")\" style=\"left:\(fmt(p.left))%;width:\(fmt(p.width))%\" "
-                + "title=\"\(esc(mt.title)) · \(humanSpan(mt.seconds))\"></i>"
-        }.joined()
+        let done = m.tasks.filter(\.done).count
         let total = max(m.speech.reduce(0) { $0 + $1.seconds }, 1)
-        let talk = m.speech.map { s in
+        let talk = m.speech.map { s -> String in
             let pct = Int((Double(s.seconds) / Double(total) * 100).rounded())
             return "<div class=\"tk\"><span class=\"w\">\(esc(s.who))</span>"
                 + "<span class=\"tr\"><i style=\"width:\(pct)%\"></i></span>"
                 + "<span class=\"pc\">\(pct)%</span></div>"
         }.joined()
-        let done = m.tasks.filter(\.done).count
         return """
         <div class="dg">
           <div class="dband">
@@ -146,23 +141,23 @@ extension WebChrome {
             <div class="ddate">\(esc(dayHeadline(m.date)))</div>
             <div class="figs">
               \(fig("\(m.meetings.count)", "건", "회의"))
-              \(fig(humanSpan(m.recordedSeconds), "", "녹음"))
+              \(fig(spanNumber(m.recordedSeconds), spanUnit(m.recordedSeconds), "녹음"))
               \(fig("\(m.decisions.count)", "", "결정"))
               \(fig("\(done)", "/\(m.tasks.count)", "할 일"))
             </div>
-            \(m.meetings.isEmpty ? "" : "<div class=\"strip\"><span class=\"ln\"></span>\(bars)</div>")
+            \(dayStripHTML(m.meetings))
           </div>
           <div class="dbody">
-            <div>
+            <section>
               <div class="dlab">결정 \(m.decisions.count)</div>
               \(m.decisions.isEmpty ? "<p class=\"none\">기록된 결정이 없습니다.</p>" : m.decisions.map {
                   "<div class=\"dec\"><p>" + esc($0.text) + "</p>"
                       + ($0.meeting.isEmpty ? "" : "<div class=\"from\">" + esc($0.meeting) + "</div>")
                       + "</div>"
               }.joined())
-            </div>
-            <div>
-              <div class="dlab">할 일</div>
+            </section>
+            <section>
+              <div class="dlab">할 일 \(done)/\(m.tasks.count)</div>
               \(m.tasks.isEmpty ? "<p class=\"none\">없습니다.</p>" : m.tasks.map {
                   "<div class=\"task\(($0.done) ? " done" : "")\"><span class=\"bx\"></span>"
                       + "<span class=\"tt\">" + esc($0.text) + "</span>"
@@ -170,10 +165,78 @@ extension WebChrome {
                       + "</div>"
               }.joined())
               \(m.speech.isEmpty ? "" : "<div class=\"dlab talklab\">발화</div>\(talk)")
-            </div>
+            </section>
           </div>
+          \(dayFlowHTML(m))
         </div>
         """
+    }
+
+    /// 하루 띠 — 막대만 있으면 장식이다. 시간 눈금과 회의 이름을 함께 둬야 정보가 된다.
+    /// 축은 24시간이 아니라 그날 첫 회의~마지막 회의를 편다(정시 눈금은 그 안의 것만 찍는다).
+    static func dayStripHTML(_ meetings: [DigestModel.Meeting]) -> String {
+        guard !meetings.isEmpty,
+              let lo = meetings.map(\.startSeconds).min(),
+              let hi = meetings.map({ $0.startSeconds + $0.seconds }).max(), hi > lo else { return "" }
+        let span = Double(hi - lo)
+        func x(_ sec: Int) -> Double { Double(sec - lo) / span * 100 }
+        let place = dayStripPlacement(meetings)
+        let bars = zip(meetings, place).map { mt, p -> String in
+            // 이름은 막대가 충분히 넓을 때만 안에 넣는다. 좁은 막대에 우겨넣으면 글자가 잘려서
+            // 아무것도 안 쓴 것만 못하다 — 그 경우 툴팁이 받는다.
+            let label = p.width >= 12 ? "<b>\(esc(mt.title))</b>" : ""
+            return "<i class=\"b\(p.long ? " long" : "")\" style=\"left:\(fmt(p.left))%;width:\(fmt(p.width))%\" "
+                + "title=\"\(esc(mt.title)) · \(humanSpan(mt.seconds))\">\(label)</i>"
+        }.joined()
+        var ticks = ""
+        var h = (lo / 3600) * 3600
+        while h <= hi {
+            if h >= lo { ticks += "<u style=\"left:\(fmt(x(h)))%\">\(h / 3600)시</u>" }
+            h += 3600
+        }
+        return "<div class=\"strip\"><span class=\"ln\"></span>\(bars)<div class=\"ticks\">\(ticks)</div></div>"
+    }
+
+    /// 아래를 채우는 것은 여백이 아니라 하루의 흐름이다. 회의마다 그 자리에서 결정과 할 일이 달리는
+    /// 세로 타임라인 — 공간안이 "하루가 어땠나"에 답하고, 이것이 "언제 무슨 얘기가 나왔나"에 답한다.
+    /// `<details>`라 접었다 펼 수 있고, 스크립트가 필요 없다.
+    static func dayFlowHTML(_ m: DigestModel) -> String {
+        guard !m.meetings.isEmpty else { return "" }
+        let rows = m.meetings.map { mt -> String in
+            let mine = m.decisions.filter { $0.meeting == mt.title }
+            let items = mine.isEmpty
+                ? "<p class=\"none\">결정 없음</p>"
+                : "<ul>" + mine.map { "<li>" + esc($0.text) + "</li>" }.joined() + "</ul>"
+            return "<div class=\"ev\(mine.isEmpty ? " q" : "")\"><div class=\"evh\">"
+                + "<span class=\"t\">\(esc(clockHM(mt.startSeconds)))</span>"
+                + "<span class=\"n\">\(esc(mt.title.isEmpty ? "(제목 없음)" : mt.title))</span>"
+                + "<span class=\"d\">\(esc(humanSpan(mt.seconds)))</span></div>\(items)</div>"
+        }.joined()
+        return """
+        <details class="flow" open>
+          <summary><span class="dlab">하루의 흐름</span></summary>
+          <div class="vt">\(rows)</div>
+        </details>
+        """
+    }
+
+    /// 09:00. 초는 버린다 — 회의가 시작한 시각에 초는 정보가 아니다.
+    static func clockHM(_ seconds: Int) -> String {
+        String(format: "%02d:%02d", (seconds / 3600) % 24, (seconds % 3600) / 60)
+    }
+
+    /// 큰 숫자와 작은 단위를 나눈다. 타일 넷이 같은 구조여야 격자에 앉는다 — "3시간 12분"만
+    /// 통째로 크면 그 칸만 폭이 튀어 줄이 흩어진다.
+    static func spanNumber(_ seconds: Int) -> String {
+        guard seconds > 0 else { return "—" }
+        let h = seconds / 3600, mm = (seconds % 3600) / 60
+        if h > 0 { return mm > 0 ? "\(h):\(String(format: "%02d", mm))" : "\(h)" }
+        return "\(max(mm, 1))"
+    }
+
+    static func spanUnit(_ seconds: Int) -> String {
+        guard seconds > 0 else { return "" }
+        return seconds >= 3600 ? "시간" : "분"
     }
 
     private static func fig(_ v: String, _ unit: String, _ k: String) -> String {

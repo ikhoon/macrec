@@ -55,6 +55,11 @@ enum WebChrome {
     .seg{display:inline-flex;border-radius:7px;overflow:hidden;font-size:12px;background:var(--seg)}
     .seg a{padding:5px 10px;display:flex;align-items:center;color:var(--dim);cursor:default}
     .seg a.on{background:var(--sigbg);color:var(--sig);font-weight:600}
+    /* 칩은 세그먼트와 다르게 생겨야 한다 — 하나짜리 스위치지 배타 선택이 아니다 */
+    .chip{font-size:12px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);
+          color:var(--dim);cursor:default;margin-left:auto}
+    .chip:hover{border-color:#3E3E46;color:var(--tm)}
+    .chip.on{background:var(--sigbg);border-color:var(--sigbg);color:var(--sig);font-weight:600}
     .rows{overflow-y:auto;flex:1;min-height:0;padding-bottom:12px}
     .day{font:600 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.1em;
          padding:15px 17px 7px;color:var(--dim);position:sticky;top:0;background:var(--bg)}
@@ -116,6 +121,38 @@ enum WebChrome {
     .strip .ln{position:absolute;left:0;right:0;top:16px;height:1px;background:#2A2A30}
     .strip .b{position:absolute;top:8px;height:17px;border-radius:4px;background:#3B3B44}
     .strip .b.long{background:#E2E2E7;top:3px;height:27px}
+    .strip .b b{position:absolute;inset:0;display:flex;align-items:center;padding:0 7px;font:11px/1 -apple-system,sans-serif;
+                font-weight:500;color:#17171A;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    .strip .b:not(.long) b{color:var(--tx2)}
+    /* 눈금은 막대 아래 자기 줄에 — 막대와 같은 높이에 두면 글자가 막대 위에 얹혀 뭉갠다 */
+    .strip{height:52px}
+    .strip .ticks{position:absolute;left:0;right:0;top:34px;height:14px}
+    .strip .ticks u{position:absolute;transform:translateX(-50%);text-decoration:none;
+                    font:10.5px ui-monospace,Menlo,monospace;color:#5A5A64;font-variant-numeric:tabular-nums}
+
+    /* ---- 하루의 흐름 (접었다 펴는 세로 타임라인) ---- */
+    .flow{margin:38px 34px 0;padding-top:26px;border-top:1px solid #232327}
+    .flow summary{list-style:none;cursor:default}
+    .flow summary::-webkit-details-marker{display:none}
+    .flow summary .dlab{border:0;padding:0;margin:0 0 20px}
+    .flow summary::before{content:"▸ ";color:#5A5A64;font-size:10px}
+    .flow[open] summary::before{content:"▾ "}
+    .vt{position:relative;padding-left:26px}
+    .vt::before{content:"";position:absolute;left:6px;top:7px;bottom:7px;width:1px;background:#232327}
+    .ev{position:relative;margin-bottom:20px}
+    .ev::before{content:"";position:absolute;left:-23px;top:6px;width:9px;height:9px;border-radius:50%;
+                background:#E2E2E7;box-shadow:0 0 0 3px var(--doc)}
+    .ev.q::before{background:#3B3B44}
+    .evh{display:flex;align-items:baseline;gap:12px;margin-bottom:6px}
+    .evh .t{font:11.5px ui-monospace,Menlo,monospace;color:var(--tm);font-variant-numeric:tabular-nums;flex:none}
+    .evh .n{color:var(--tx);font-weight:620;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .evh .d{font:11px ui-monospace,Menlo,monospace;color:#5A5A64;margin-left:auto;flex:none}
+    .ev ul{margin:0 0 0 1.15em;font-size:13.5px;color:var(--tx2)}
+    .ev li{margin:.18em 0}
+    .ev li::marker{color:#5A5A64}
+    .ev .none{margin:0}
+    /* 숫자 타일은 격자에 앉는다 — 폭이 제각각이면 줄이 아니라 흩어진 덩어리로 읽힌다 */
+    .figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
     .dbody{padding:34px 34px 0;display:grid;grid-template-columns:1.45fr .95fr;gap:48px}
     @media(max-width:900px){.dbody{grid-template-columns:1fr;gap:30px}}
     .dlab{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.16em;color:#6A6A74;
@@ -182,8 +219,14 @@ enum WebChrome {
         return "<nav class=\"rail\">\(navs)\(foot)</nav>"
     }
 
-    /// List/Month are icons (the calendar convention); All/Digest stays text — "All" has no picture,
-    /// and a funnel-and-star pair is a button you have to click to understand. Decided with the user.
+    /// 보기 전환과 필터는 성격이 다르므로 생김새도 달라야 한다.
+    ///
+    /// 전에는 `목록 월 전체 요약` 넷이 나란히 붙어 둘이 켜져 있었다. 성격이 다른 컨트롤 둘인데
+    /// 화면에서는 "넷 중 둘 선택"으로 읽혔다. 게다가 "전체"는 애초에 선택지가 아니다 — 필터가
+    /// 꺼진 상태를 선택지처럼 그린 것이었다. 그래서:
+    ///
+    ///  - 목록/월은 세그먼트. 둘 중 하나는 반드시 켜져 있는 진짜 배타 선택이다.
+    ///  - 요약만은 토글 칩 하나. 눌려 있거나 아니거나이고, 꺼진 상태에 이름을 주지 않는다.
     static func listHeader(monthMode: Bool, digestOnly: Bool) -> String {
         """
         <div class="lhead">
@@ -191,10 +234,8 @@ enum WebChrome {
             <a class="\(monthMode ? "" : "on")" href="macrec-view:list" title="목록" aria-label="목록">\(icon.rows)</a>
             <a class="\(monthMode ? "on" : "")" href="macrec-view:month" title="월" aria-label="월">\(icon.cal)</a>
           </span>
-          <span class="seg">
-            <a class="\(digestOnly ? "" : "on")" href="macrec-scope:all">전체</a>
-            <a class="\(digestOnly ? "on" : "")" href="macrec-scope:digest">요약</a>
-          </span>
+          <a class="chip\(digestOnly ? " on" : "")" href="macrec-scope:\(digestOnly ? "all" : "digest")"
+             role="switch" aria-checked="\(digestOnly)">요약만</a>
         </div>
         """
     }
