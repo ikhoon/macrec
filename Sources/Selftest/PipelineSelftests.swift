@@ -4,6 +4,41 @@ import EventKit
 import Foundation
 
 func pipelineSelftests(_ check: (String, Bool) -> Void) {
+    // The sidecar's numbers are the APP's, never the runner's. A model asked how long a meeting ran
+    // will answer plausibly and wrongly, so length and speaker share are measured from the stamps the
+    // transcript already carries — and measured in TIME, not characters, so a fast talker and a slow
+    // one are compared on the axis that matters.
+    do {
+        let t = """
+        [09:00:00] Me: 시작하겠습니다.
+        [09:00:20] Them: 네 좋습니다.
+        [09:02:00] Me: 그럼 넘어가죠.
+        [09:03:00] Them: 동의합니다.
+        """
+        let f = transcriptFacts(t)
+        // 09:00:00 → 09:03:00. Them's first turn is 100s of wall clock but ONE utterance, so the cap
+        // holds it to 60 — without that, a lunch break lands in someone's share as speech.
+        check("digest facts: span and per-speaker seconds come from the stamps, one utterance capped",
+              f?.seconds == 180 && f?.startSeconds == 32400
+                  && f?.speech["Me"] == 20 + 60 && f?.speech["Them"] == 60)
+        // A single stamp cannot describe a span, and no stamps at all is not a transcript.
+        check("digest facts: a transcript that cannot be measured returns nothing, not zero",
+              transcriptFacts("[09:00:00] Me: 혼잣말") == nil && transcriptFacts("스탬프 없음") == nil)
+        // Across midnight the span rolls over instead of going negative.
+        check("digest facts: a meeting crossing midnight has a positive span",
+              transcriptFacts("[23:59:00] Me: 하나\n[00:01:00] Them: 둘")?.seconds == 120)
+        // facts is attached to a VALIDATED sidecar and replaces any earlier one; an unparseable
+        // sidecar is refused rather than rewritten.
+        let base = validateStructuredDigest("{\"date\":\"2026-03-02\",\"decisions\":[]}", day: "2026-03-02")
+        let facts = digestFactsObject(meetings: [("킥오프", f!)])
+        let merged = base.flatMap { attachDigestFacts($0, facts: facts) }
+        check("digest facts: attached to the sidecar without touching what the runner wrote",
+              merged?.contains("\"recordedSeconds\":180") == true
+                  && merged?.contains("\"date\":\"2026-03-02\"") == true
+                  && merged?.contains("\"speaker\":\"Me\"") == true
+                  && attachDigestFacts("not json", facts: facts) == nil)
+    }
+
     // Transcription hints: parsing (comma/newline/#comment), case-insensitive dedupe, cap.
     check("hints: parse comma/newline + comments",
           parseHintTerms("Kubernetes, gRPC\n# note\n김철수\n\n") == ["Kubernetes", "gRPC", "김철수"])

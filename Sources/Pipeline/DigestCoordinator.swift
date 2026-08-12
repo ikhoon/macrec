@@ -132,11 +132,30 @@ final class DigestCoordinator {
                     + "\((reply ?? "").prefix(80)))")
                 return
             }
+            // Attach the numbers the app measured. The runner was never asked for them — it cannot
+            // know a meeting's length or who talked more, and asked anyway it answers plausibly and
+            // wrongly. A transcript that cannot be measured contributes nothing rather than a zero.
+            let facts = digestFactsObject(meetings: dayTranscriptFacts(day: day))
+            let final = attachDigestFacts(json, facts: facts) ?? json
             do {
-                try json.write(toFile: out, atomically: true, encoding: .utf8)
+                try final.write(toFile: out, atomically: true, encoding: .utf8)
                 elog("digest: structured sidecar → \(URL(fileURLWithPath: out).lastPathComponent)")
             } catch { elog("digest: structured sidecar write failed — \(error)") }
         }
+    }
+}
+
+/// Every transcript of `day`, measured. The stems carry the day, so this reads only that day's files;
+/// an unmeasurable one (no stamps, a single line) is dropped rather than counted as zero.
+func dayTranscriptFacts(day: String) -> [(title: String, facts: TranscriptFacts)] {
+    let dir = EngineConfig.load().transcriptsDir.appendingPathComponent(String(day.prefix(7)))
+    let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+        .filter { $0.hasSuffix(".md") && $0.hasPrefix(day) }.sorted()
+    return names.compactMap { name in
+        let stem = (name as NSString).deletingPathExtension
+        guard let text = try? String(contentsOfFile: dir.appendingPathComponent(name).path, encoding: .utf8),
+              let f = transcriptFacts(text) else { return nil }
+        return (stem, f)
     }
 }
 
