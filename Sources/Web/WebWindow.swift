@@ -72,11 +72,21 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         v.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(v)
+        // 창을 끌 수 있게 하는 것은 CSS 여백이 아니라 이 띠다. 웹뷰는 자기 영역의 마우스
+        // 이벤트를 전부 먹으므로, 페이지가 위쪽 34pt를 비워둬도 AppKit에는 드래그가 도달하지
+        // 않는다 — 실제로 창이 안 움직였고, 설계 노트에 적어둔 가정이 틀렸다.
+        let drag = WindowDragStrip()
+        drag.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(drag, positioned: .above, relativeTo: v)
         NSLayoutConstraint.activate([
             v.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             v.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             v.topAnchor.constraint(equalTo: content.topAnchor),
             v.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            drag.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            drag.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            drag.topAnchor.constraint(equalTo: content.topAnchor),
+            drag.heightAnchor.constraint(equalToConstant: 34),
         ])
         w.contentView = content
         window = w
@@ -193,7 +203,11 @@ extension WebWindow {
         var grid: String?
         if state.monthMode {
             let m = state.month.isEmpty ? String((all.first?.day ?? today).prefix(7)) : state.month
-            grid = WebChrome.monthHTML(month: m, entriesByDay: entriesByDayMap(all),
+            // 요약만은 달력에도 걸린다. 검색은 안 건다 — 달력은 "그날 뭐가 있었나"를 보는
+            // 화면이라 검색어로 좁히면 빈 달처럼 읽힌다. 필터와 검색은 성격이 다르다.
+            let forGrid = state.digestOnly
+                ? libraryFiltered(all, filter: "", onlyKind: .digest) : all
+            grid = WebChrome.monthHTML(month: m, entriesByDay: entriesByDayMap(forGrid),
                                        today: today, selectedKey: state.selectedKey)
         }
         return WebChrome.libraryPage(section: state.section, days: days,
@@ -227,10 +241,22 @@ extension WebWindow {
         {
             return WebChrome.digestSpaceHTML(model)
         }
+        // 요약이 있으면 요약을 먼저 보여준다. 사람이 회의를 열 때 찾는 것은 "무슨 얘기였나"지
+        // 발화 그대로가 아니다 — raw 트랜스크립트는 요약 아래에 접어 둔다.
         let start = e.time.flatMap(transcriptStartSeconds) ?? 0
         let score = WebChrome.scoreHTML(text, startSeconds: start,
                                         elapsed: stampElapsed, showSilence: showSilence,
                                         seekable: e.audioURL != nil)
+        if let sum = e.summaryURL, let summary = try? String(contentsOf: sum, encoding: .utf8) {
+            let body = WebDetail.renderBody(summary, baseURL: sum)
+            guard !score.isEmpty else { return body }
+            return body + """
+            <details class="raw">
+              <summary><span class="dlab">전체 트랜스크립트</span></summary>
+              \(score)
+            </details>
+            """
+        }
         return score.isEmpty ? WebDetail.renderBody(text, baseURL: e.url) : score
     }
 
@@ -244,6 +270,19 @@ extension WebWindow {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
         return f.string(from: d)
+    }
+}
+
+/// 창 위쪽의 투명한 띠. 여기서 누르면 창이 끌린다.
+///
+/// 페이지의 어느 열도 위 34pt에 컨트롤을 두지 않으므로(각 열의 padding-top) 이 띠가 무엇을
+/// 가리지 않는다. 트래픽 라이트는 타이틀바 뷰에 있어 이 띠보다 위이므로 그대로 눌린다.
+final class WindowDragStrip: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+    /// 스크롤은 아래로 흘려보낸다. hitTest로 통째로 먹었더니 이 띠 위에서 휠이 죽었다 —
+    /// 목록 맨 위에 커서를 두고 굴리면 아무 일도 안 일어났다. 드래그만 가져가고 나머지는 넘긴다.
+    override func scrollWheel(with event: NSEvent) {
+        superview?.subviews.first { $0 is WKWebView }?.scrollWheel(with: event)
     }
 }
 

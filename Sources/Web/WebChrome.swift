@@ -12,7 +12,7 @@ enum WebChrome {
     static let tokens = """
     :root{
       --bg:#17171A; --rail:#111114; --doc:#141417; --line:#2E2E34; --seg:#1F1F23;
-      --tx:#FBFBFC; --tx2:#E2E2E7; --tm:#C4C4CC; --dim:#95959E;
+      --tx:#FCFCFD; --tx2:#EBEBEF; --tm:#D2D2D9; --dim:#A8A8B2;
       --sig:#FFFFFF; --sigbg:#33333A; --sel:#26262B; --wave:#3A3A41;
       --warn:#E8B45C; --bad:#E8705C;
     }
@@ -42,7 +42,8 @@ enum WebChrome {
          color:var(--dim);margin-bottom:8px;cursor:default}
     .nav:hover{background:#1E1E22;color:var(--tm)}
     .nav.on{background:var(--sigbg);color:var(--sig)}
-    .railfoot{margin-top:auto;padding-bottom:18px;display:flex;flex-direction:column;align-items:center;gap:6px}
+    .railfoot{margin-top:auto;padding-bottom:14px;display:flex;flex-direction:column;
+              align-items:center;gap:12px}
     .rdot{width:8px;height:8px;border-radius:50%;background:var(--sig);box-shadow:0 0 0 3px var(--sigbg)}
     .rdot.off{background:var(--dim);box-shadow:0 0 0 3px #232327}
     .rdot.warn{background:var(--warn);box-shadow:0 0 0 3px #2A2318}
@@ -63,7 +64,7 @@ enum WebChrome {
     .srow{display:flex;align-items:center;gap:6px;padding:9px 15px 0}
     .sfield{flex:1;min-width:0;background:var(--seg);border:1px solid transparent;border-radius:7px;
             color:var(--tx2);font:12.5px -apple-system,sans-serif;padding:6px 9px;outline:none}
-    .sfield::placeholder{color:#5A5A64}
+    .sfield::placeholder{color:#8E8E99}
     .sfield:focus{border-color:#3E3E46;background:#232327}
     .sclear{color:var(--dim);font-size:15px;padding:0 4px;cursor:default}
     .sclear:hover{color:var(--tx)}
@@ -78,9 +79,12 @@ enum WebChrome {
     .row:hover{background:#1D1D21}
     .row .t{color:var(--dim);font:11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
             font-variant-numeric:tabular-nums;flex:none;width:34px;text-align:right}
-    .row .t b{font-size:14.5px;font-weight:500;color:var(--tm)}
-    .row .t i{font-style:normal;color:#5A5A64;margin:0 .5px}
+    /* 시와 분을 같은 크기·두께로. 시만 키웠더니 한 덩어리가 아니라 두 조각으로 읽혔다. */
+    .row .t b{font-weight:inherit;font-size:inherit;color:var(--tm)}
+    .row .t i{font-style:normal;color:var(--tm)}
     .row .t.notime{visibility:hidden}
+    .row .k{color:var(--dim);flex:none;display:flex;align-items:center;height:19px}
+    .row.on .k{color:var(--tm)}
     .row .n{color:var(--tx2);min-width:0;overflow:hidden}
     .row .n{white-space:nowrap;text-overflow:ellipsis}
     .row.on{background:var(--sel);border-left-color:var(--sig)}
@@ -129,12 +133,12 @@ enum WebChrome {
     /* ---- 다이제스트: 테두리로 나누지 않고 여백으로 묶는다 ---- */
     .dg{margin:-34px -34px 0}
     .dband{padding:44px 34px 30px;background:linear-gradient(180deg,#1B1B22 0%,var(--doc) 100%)}
-    .eyebrow{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.16em;color:#6A6A74;margin-bottom:13px}
+    .eyebrow{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.16em;color:#9A9AA4;margin-bottom:13px}
     .ddate{font:600 clamp(30px,3.6vw,48px)/1 -apple-system,sans-serif;letter-spacing:-.035em;color:var(--tx)}
     .figs{display:flex;gap:40px;margin-top:26px;flex-wrap:wrap}
     .fig .n{font:600 28px/1 -apple-system,sans-serif;color:var(--tx);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
     .fig .n s{text-decoration:none;font-size:13px;font-weight:500;color:var(--tm);margin-left:3px}
-    .fig .k{font:11px -apple-system,sans-serif;color:#6A6A74;letter-spacing:.09em;margin-top:6px}
+    .fig .k{font:11px -apple-system,sans-serif;color:#9A9AA4;letter-spacing:.09em;margin-top:6px}
     .strip{position:relative;height:34px;margin-top:30px}
     .strip .ln{position:absolute;left:0;right:0;top:16px;height:1px;background:#2A2A30}
     .strip .b{position:absolute;top:8px;height:17px;border-radius:4px;background:#3B3B44}
@@ -146,7 +150,7 @@ enum WebChrome {
     .strip{height:52px}
     .strip .ticks{position:absolute;left:0;right:0;top:34px;height:14px}
     .strip .ticks u{position:absolute;transform:translateX(-50%);text-decoration:none;
-                    font:10.5px ui-monospace,Menlo,monospace;color:#5A5A64;font-variant-numeric:tabular-nums}
+                    font:10.5px ui-monospace,Menlo,monospace;color:#8E8E99;font-variant-numeric:tabular-nums}
 
     /* ---- 문서 머리의 행동 ---- */
     .dact{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin:-14px 0 18px}
@@ -162,7 +166,7 @@ enum WebChrome {
     .mnav{color:var(--dim);font-size:17px;padding:0 6px;cursor:default}
     .mnav:hover{color:var(--tx)}
     .wdays{display:grid;grid-template-columns:repeat(7,1fr);padding-bottom:7px}
-    .wdays b{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.1em;color:#5A5A64;text-align:center}
+    .wdays b{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.1em;color:#8E8E99;text-align:center}
     .grid{display:flex;flex-direction:column}
     .wk{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid #232327;min-height:78px}
     .cell{padding:6px 5px 8px;min-width:0;overflow:hidden}
@@ -173,7 +177,7 @@ enum WebChrome {
     .mchip{display:block;font-size:11.5px;color:var(--tx2);padding:1px 4px;margin:0 -4px 2px;
            border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}
     .mchip:hover{background:#232327;color:var(--tx)}
-    .mmore{display:block;font-size:10.5px;color:#5A5A64;padding:0 4px;margin:0 -4px;cursor:default}
+    .mmore{display:block;font-size:10.5px;color:#8E8E99;padding:0 4px;margin:0 -4px;cursor:default}
     .mmore:hover{color:var(--tm)}
 
     /* ---- 상태 / 라이브 ---- */
@@ -197,12 +201,19 @@ enum WebChrome {
     .lempty{padding:80px 34px;text-align:center;color:var(--dim);font-size:13px}
     .lbody{padding:26px 34px 60px}
 
+    .raw{margin-top:34px;padding-top:24px;border-top:1px solid #2A2A30}
+    .raw summary{list-style:none;cursor:default}
+    .raw summary::-webkit-details-marker{display:none}
+    .raw summary .dlab{border:0;padding:0;margin:0}
+    .raw summary::before{content:"▸ ";color:#8E8E99;font-size:10px}
+    .raw[open] summary::before{content:"▾ "}
+
     /* ---- 하루의 흐름 (접었다 펴는 세로 타임라인) ---- */
     .flow{margin:38px 34px 0;padding-top:26px;border-top:1px solid #232327}
     .flow summary{list-style:none;cursor:default}
     .flow summary::-webkit-details-marker{display:none}
     .flow summary .dlab{border:0;padding:0;margin:0 0 20px}
-    .flow summary::before{content:"▸ ";color:#5A5A64;font-size:10px}
+    .flow summary::before{content:"▸ ";color:#8E8E99;font-size:10px}
     .flow[open] summary::before{content:"▾ "}
     .vt{position:relative;padding-left:26px}
     .vt::before{content:"";position:absolute;left:6px;top:7px;bottom:7px;width:1px;background:#232327}
@@ -213,42 +224,42 @@ enum WebChrome {
     .evh{display:flex;align-items:baseline;gap:12px;margin-bottom:6px}
     .evh .t{font:11.5px ui-monospace,Menlo,monospace;color:var(--tm);font-variant-numeric:tabular-nums;flex:none}
     .evh .n{color:var(--tx);font-weight:620;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .evh .d{font:11px ui-monospace,Menlo,monospace;color:#5A5A64;margin-left:auto;flex:none}
+    .evh .d{font:11px ui-monospace,Menlo,monospace;color:#8E8E99;margin-left:auto;flex:none}
     .ev ul{margin:0 0 0 1.15em;font-size:13.5px;color:var(--tx2)}
     .ev li{margin:.18em 0}
-    .ev li::marker{color:#5A5A64}
+    .ev li::marker{color:#8E8E99}
     .ev .none{margin:0}
     /* 숫자 타일은 격자에 앉는다 — 폭이 제각각이면 줄이 아니라 흩어진 덩어리로 읽힌다 */
     .figs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
     .dbody{padding:34px 34px 0;display:grid;grid-template-columns:1.45fr .95fr;gap:48px}
     @media(max-width:900px){.dbody{grid-template-columns:1fr;gap:30px}}
-    .dlab{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.16em;color:#6A6A74;
+    .dlab{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.16em;color:#9A9AA4;
           padding-bottom:11px;margin-bottom:19px;border-bottom:1px solid #232327}
     .dlab.talklab{margin-top:34px}
     .dec{margin-bottom:26px}
     .dec p{font-size:15px;line-height:1.62;color:var(--tx);margin-bottom:7px;max-width:44ch}
-    .dec .from{font:11.5px -apple-system,sans-serif;color:#6A6A74}
-    .none{color:#6A6A74;font-size:12.5px}
+    .dec .from{font:11.5px -apple-system,sans-serif;color:#9A9AA4}
+    .none{color:#9A9AA4;font-size:12.5px}
     .task{display:flex;align-items:baseline;gap:11px;padding:10px 0;border-bottom:1px solid #232327}
     .task:last-of-type{border-bottom:0}
-    .bx{width:13px;height:13px;border-radius:3.5px;border:1.5px solid #6A6A74;flex:none;position:relative;top:2px}
+    .bx{width:13px;height:13px;border-radius:3.5px;border:1.5px solid #9A9AA4;flex:none;position:relative;top:2px}
     .task.done .bx{background:#3B3B44;border-color:#3B3B44}
     .task.done .bx::after{content:"✓";position:absolute;inset:-1px 0 0;display:flex;align-items:center;
       justify-content:center;font-size:9px;color:var(--tx)}
-    .task.done .tt{color:#6A6A74;text-decoration:line-through}
+    .task.done .tt{color:#9A9AA4;text-decoration:line-through}
     .tt{flex:1;min-width:0;font-size:13.5px}
     .own{font:11px -apple-system,sans-serif;color:var(--dim);flex:none}
     .tk{display:flex;align-items:baseline;gap:12px;margin-bottom:9px}
     .tk .w{font-size:12.5px;color:var(--tm);width:42px;flex:none}
     .tk .tr{flex:1;height:6px;border-radius:3px;background:#212127;overflow:hidden}
     .tk .tr i{display:block;height:100%;border-radius:3px;background:#C4C4CC}
-    .tk .pc{font:11.5px ui-monospace,Menlo,monospace;color:#6A6A74;font-variant-numeric:tabular-nums;
+    .tk .pc{font:11.5px ui-monospace,Menlo,monospace;color:#9A9AA4;font-variant-numeric:tabular-nums;
             width:34px;text-align:right;flex:none}
 
     /* ---- 트랜스크립트 = 악보 ---- */
     .score{margin-top:8px}
     .ln2{display:grid;grid-template-columns:58px 1fr;gap:0 20px;padding:9px 0;align-items:baseline}
-    .ln2 .t{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:#6A6A74;
+    .ln2 .t{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:#9A9AA4;
             font-variant-numeric:tabular-nums;text-align:right}
     .ln2 .s{min-width:0;max-width:56ch}
     .ln2 .s .w{font-size:11.5px;color:var(--dim);display:block;margin-bottom:2px}
@@ -259,7 +270,7 @@ enum WebChrome {
     .ln2.now .t{color:var(--sig)}
     .ln2.now .t,.ln2.now .s p{color:var(--tx)}
     .gap{height:24px;display:grid;grid-template-columns:58px 1fr;gap:0 20px;align-items:center}
-    .gap .t{font:10.5px ui-monospace,Menlo,monospace;color:#46464F;text-align:right}
+    .gap .t{font:10.5px ui-monospace,Menlo,monospace;color:#7A7A85;text-align:right}
     .gap .d{height:1px;background:#232327}
     """
 
@@ -276,16 +287,22 @@ enum WebChrome {
     /// The three destinations. Icon-only at 60pt — the labels live in the tooltip, because the rail's
     /// job is to be permanent and quiet, not to be read.
     static func rail(section: String, capture: (title: String, level: String)?) -> String {
-        let items = [("live", "라이브 자막", icon.wave), ("library", "라이브러리", icon.stack),
-                     ("status", "상태", icon.pulse)]
+        // 위는 가는 곳(라이브·라이브러리), 아래는 이 앱의 형편(상태·녹음 표시). 성격이 달라서
+        // 한 줄로 붙여 두면 셋 중 어느 것이 목적지인지 흐려진다.
+        let items = [("live", "라이브 자막", icon.wave), ("library", "라이브러리", icon.stack)]
         let navs = items.map { id, label, svg in
             "<a class=\"nav\(section == id ? " on" : "")\" href=\"macrec-go:\(id)\" title=\"\(esc(label))\" "
                 + "aria-label=\"\(esc(label))\">\(svg)</a>"
         }.joined()
-        var foot = ""
-        if let capture {
-            foot = "<div class=\"railfoot\"><span class=\"rdot \(capture.level)\" title=\"\(esc(capture.title))\"></span></div>"
-        }
+        let dot = capture.map {
+            "<span class=\"rdot \($0.level)\" title=\"\(esc($0.title))\"></span>"
+        } ?? ""
+        let foot = """
+        <div class="railfoot">\(dot)
+          <a class="nav\(section == "status" ? " on" : "")" href="macrec-go:status" title="상태"
+             aria-label="상태">\(icon.pulse)</a>
+        </div>
+        """
         return "<nav class=\"rail\">\(navs)\(foot)</nav>"
     }
 
@@ -325,11 +342,28 @@ enum WebChrome {
         """
     }
 
+    /// 종류를 글리프로 구분한다. 색이 아니라 모양으로 — 이 창은 색을 상태에만 쓴다.
+    static func kindIcon(_ kind: LibraryEntry.Kind) -> String {
+        let svg: String
+        switch kind {
+        case .digest: svg = icon.digest
+        case .audio: svg = icon.audio
+        case .transcript: svg = icon.meeting
+        }
+        return "<span class=\"k\">\(svg)</span>"
+    }
+
     enum icon {
         static let wave = #"<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7v4M6.5 4.5v9M10 6v6M13.5 8v2"/></svg>"#
         static let stack = #"<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="4.5" width="13" height="10" rx="2"/><path d="M5 7.5h8M5 10.5h5"/></svg>"#
         static let pulse = #"<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9.5h3l2-4 2.5 8 2-4h3.5"/></svg>"#
         static let rows = #"<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 5h12M3 9h12M3 13h8"/></svg>"#
+        /// 하루를 접은 것 — 여러 줄이 한 장으로 모인 모양.
+        static let digest = #"<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 3.5h10a1 1 0 0 1 1 1V13a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 13V5a1.5 1.5 0 0 1 1.5-1.5Z"/><path d="M6 6.5h6M6 9h6M6 11.5h3.5"/></svg>"#
+        /// 회의 — 말풍선.
+        static let meeting = #"<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 14.5 5v5A1.5 1.5 0 0 1 13 11.5H7l-3.5 3V5Z"/></svg>"#
+        /// 오디오뿐 — 파형.
+        static let audio = #"<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5v3M6 5v8M9 6.5v5M12 4.5v9M15 7.5v3"/></svg>"#
         static let cal = #"<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2.5" y="3.5" width="13" height="11" rx="1.8"/><path d="M2.5 7h13M6.5 2.5v2M11.5 2.5v2"/></svg>"#
     }
 }
@@ -359,7 +393,7 @@ extension WebChrome {
                 let on = selectedKey == key ? " on" : ""
                 let name = e.kind == .digest ? "일간 다이제스트" : (e.title ?? "(제목 없음)")
                 out += "<a class=\"row\(on)\" href=\"macrec-open:\(esc(key))\" title=\"\(esc(spec.text))\">"
-                    + rowTime(e.time) + "<span class=\"n\">\(esc(name))"
+                    + kindIcon(e.kind) + rowTime(e.time) + "<span class=\"n\">\(esc(name))"
                     + (snippets[e.url].map { "<i class=\"sn\">\(esc($0))</i>" } ?? "")
                     + "</span></a>"
             }
