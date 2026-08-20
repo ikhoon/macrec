@@ -53,6 +53,28 @@ struct AudioArchivePolicy: Equatable {
     }
 }
 
+/// What the sweep should do with one WAV that has reached the compress tier.
+///
+/// Compressing was the only outcome, and that made a WAV that can NEVER compress retry on every
+/// sweep, forever. A real one sat in the library for two weeks: 0 bytes, with its finished 15 MB
+/// `.m4a` right beside it, printing `afconvert failed — Couldn't open input file` on every launch.
+/// The per-sweep attempt budget bounds ONE sweep; nothing bounded the sequence of sweeps.
+///
+/// Both drops are safe by construction: an empty WAV holds nothing, and a WAV whose archive already
+/// exists is exactly what a successful compress would have removed.
+enum WavArchiveAction: Equatable {
+    case compress        // no archive yet — make one
+    case dropRedundant   // the .m4a is already there; this WAV is the leftover
+    case dropEmpty       // no bytes — compressing it can only fail
+    case leave           // not yet due
+}
+
+func wavArchiveAction(due: Bool, wavBytes: Int, archiveBytes: Int) -> WavArchiveAction {
+    guard due else { return .leave }
+    if wavBytes <= 0 { return .dropEmpty }
+    return archiveBytes > 0 ? .dropRedundant : .compress
+}
+
 /// Runs the audio retention sweep — compresses aging WAVs to AAC and deletes them past the limit.
 enum AudioArchiver {
     /// WAV → AAC 32 kbps .m4a (afconvert). Writes to a .partial temp, then promotes — a killed

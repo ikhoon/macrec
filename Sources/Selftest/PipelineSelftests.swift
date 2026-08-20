@@ -909,6 +909,18 @@ func pipelineSelftests(_ check: (String, Bool) -> Void) {
           [7, 90, 180, 365, 730, 0].allSatisfy {
               AudioArchivePolicy.parseRetentionDays(AudioArchivePolicy.retentionTitle($0)) == $0
           })
+    // 압축할 수 없는 WAV가 매 스윕마다 afconvert를 다시 부르고 있었다. 실제 파일이 증거다:
+    // 0바이트 .wav 옆에 이미 완성된 15MB .m4a가 있었고, 앱을 켤 때마다 "Couldn't open input
+    // file"이 로그에 찍혔다 — 두 주 동안. 스윕당 시도 횟수는 묶여 있었지만 스윕의 연속은 아니었다.
+    check("audio archive: 압축할 수 없는 WAV는 다시 시도하지 않고 치운다",
+          // 그 실제 파일: 바이트 없음 + 아카이브 있음.
+          wavArchiveAction(due: true, wavBytes: 0, archiveBytes: 15_000_000) == .dropEmpty
+              // 아카이브가 이미 있으면 WAV는 잔여물이다 — 압축이 성공했을 때 지웠을 바로 그 파일.
+              && wavArchiveAction(due: true, wavBytes: 1_000_000, archiveBytes: 15_000_000) == .dropRedundant
+              // 아카이브가 0바이트면 아카이브가 아니다(죽은 변환이 남긴 껍데기).
+              && wavArchiveAction(due: true, wavBytes: 1_000_000, archiveBytes: 0) == .compress
+              // 때가 아니면 아무것도 안 한다.
+              && wavArchiveAction(due: false, wavBytes: 0, archiveBytes: 0) == .leave)
     // Real afconvert round-trip — would have caught 64 kbps being rejected ('!dat') at 16 kHz
     // mono. Also proves the retention clock survives archiving (mdate carried over).
     do {
