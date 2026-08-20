@@ -1035,6 +1035,10 @@ func relativePath(fromDir: URL, toFile: URL) -> String {
 
 /// Filesystem-safe short slug from an event title (for the transcript filename). Keeps letters
 /// (incl. Hangul/CJK) and digits; turns spaces into '-'; drops punctuation/emoji; caps length.
+/// 파일 이름에 들어갈 제목의 최대 길이. 이름이 곧 제목이라(목록·달력·문서 머리가 전부 이것을
+/// 읽는다) 자르는 자리는 단어 경계여야 한다.
+let slugMaxLength = 40
+
 func slugify(_ s: String) -> String {
     var out = ""
     for ch in s {
@@ -1043,7 +1047,15 @@ func slugify(_ s: String) -> String {
     }
     while out.contains("--") { out = out.replacingOccurrences(of: "--", with: "-") }
     out = out.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-    if out.count > 40 { out = String(out.prefix(40)).trimmingCharacters(in: CharacterSet(charactersIn: "-")) }
+    // Cut at a word boundary, not mid-word. The name IS the title everywhere it is read (the list,
+    // the month grid, the document head), and a title that ends "…Platform wid" reads as corrupted
+    // rather than shortened. Fall back to the hard cut when one word alone is longer than the cap.
+    if out.count > slugMaxLength {
+        let cut = String(out.prefix(slugMaxLength + 1))
+        let atWord = cut.lastIndex(of: "-").map { String(cut[cut.startIndex ..< $0]) }
+        out = (atWord?.count ?? 0) >= slugMaxLength / 2 ? atWord! : String(out.prefix(slugMaxLength))
+        out = out.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
     return out.isEmpty ? "meeting" : out
 }
 

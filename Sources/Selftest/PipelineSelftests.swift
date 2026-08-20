@@ -4,6 +4,20 @@ import EventKit
 import Foundation
 
 func pipelineSelftests(_ check: (String, Bool) -> Void) {
+    // 파일 이름이 곧 제목이다 — 목록·달력·문서 머리가 전부 이것을 읽는다. 그래서 자르는 자리는
+    // 단어 경계여야 한다. 실제 라이브러리에 단어 중간에서 끊긴 이름이 있었고("… Platform wid"),
+    // 그건 짧아진 제목이 아니라 깨진 제목으로 읽힌다.
+    check("slugify: 길면 단어 경계에서 자른다 (단어 중간에서 끊지 않는다)",
+          slugify("Second incident review 2026 07 28 platform wide outage")
+              == "Second-incident-review-2026-07-28"
+              // 한 단어가 통째로 한도를 넘으면 어쩔 수 없이 자른다 — 자르지 않으면 이름이 무한해진다.
+              && slugify(String(repeating: "a", count: 60)).count == slugMaxLength
+              // 짧은 것은 그대로.
+              && slugify("team weekly sync") == "team-weekly-sync"
+              && slugify("") == "meeting"
+              // 자른 뒤 하이픈이 남지 않는다.
+              && !slugify("word word word word word word word word word").hasSuffix("-"))
+
     // The sidecar's numbers are the APP's, never the runner's. A model asked how long a meeting ran
     // will answer plausibly and wrongly, so length and speaker share are measured from the stamps the
     // transcript already carries — and measured in TIME, not characters, so a fast talker and a slow
