@@ -319,10 +319,11 @@ extension WebWindow {
         }
         let today = Self.dayString(Date())
         let yesterday = Self.dayString(Date().addingTimeInterval(-86400))
+        // 상태 줄은 빈 화면도 쓴다 — 아직 아무것도 녹음되지 않았을 때 그 이유를 아는 것은 이 줄들이다.
+        let health = healthSample.map { todayHealth($0()) } ?? []
         var body: String?
         if state.section == "status" {
-            let rows = healthSample.map { todayHealth($0()) } ?? []
-            body = WebChrome.statusHTML(rows, hero: healthHero(rows))
+            body = WebChrome.statusHTML(health, hero: healthHero(health))
         } else if state.section == "live" {
             body = WebChrome.liveHTML(active: liveIsActive?() ?? false,
                                       lines: WebChrome.liveLinesHTML(liveLines))
@@ -363,7 +364,10 @@ extension WebWindow {
                                      capture: captureLine(), monthMode: state.monthMode,
                                      digestOnly: state.digestOnly, query: state.query,
                                      snippets: snippets, monthGrid: grid,
-                                     density: opt("webListDensity"))
+                                     density: opt("webListDensity"),
+                                     empty: libraryEmptyReason(hasAny: !all.isEmpty, shownEmpty: days.isEmpty,
+                                                               query: state.query, digestOnly: state.digestOnly),
+                                     healthRows: health)
     }
 
     /// 저장된 보기 옵션 하나. 표에 없는 값은 fallback으로 떨어진다(viewChoice).

@@ -421,9 +421,18 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     var keep: [WebSpikeRenderer] = []
     // 빈 라이브러리 — 실제 사용자가 처음 보는 화면이다. 픽스처만 렌더하면 이 화면을 영원히
     // 안 보게 된다.
+    // 빈 라이브러리 — 실제 사용자가 처음 보는 화면이다. 픽스처만 렌더하면 이 화면을 영원히 안 보게
+    // 된다. 막고 있는 것이 있는 상태(권한 없음 등)로 그린다 — 그게 이 화면이 실제로 답해야 하는 것.
+    let emptyRows = todayHealth(HealthInputs())
     let empty = WebChrome.libraryPage(days: [], selectedKey: nil, body: nil,
                                       today: "2026-08-14", yesterday: "2026-08-13",
-                                      capture: ("녹음 중 · 마이크 40%", "ok"))
+                                      capture: ("Not recording", "bad"),
+                                      empty: .never, healthRows: emptyRows)
+    // 걸러서 빈 화면 — 빠져나갈 길이 있어야 한다.
+    let noMatch = WebChrome.libraryPage(days: [], selectedKey: nil, body: nil,
+                                        today: "2026-03-02", yesterday: "2026-03-01",
+                                        capture: ("Recording · mic 40%", "ok"),
+                                        query: "budget", empty: .noMatch("budget"))
     let month = WebChrome.libraryPage(days: days, selectedKey: nil, body: nil,
                                       today: "2026-03-02", yesterday: "2026-03-01",
                                       capture: ("녹음 중 · 마이크 40%", "ok"),
@@ -475,6 +484,7 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
                                 // 한국어로도 한 장. 영어만 렌더하면 번역이 화면에서 어떻게 앉는지를
                                 // (줄바꿈, 폭, 잘림) 영원히 안 보게 된다 — 셀프테스트는 문자열만 본다.
                                 ("korean", NSSize(width: 1320, height: 860), koreanPage),
+                                ("nomatch", NSSize(width: 1320, height: 860), noMatch),
                                 ("status", NSSize(width: 1320, height: 860), statusPage),
                                 ("summary", NSSize(width: 1320, height: 900), sumPage)]
     {
@@ -585,10 +595,17 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     let viewPage = WebChrome.libraryPage(section: "view", days: [], selectedKey: nil,
                                          body: WebChrome.viewOptionsHTML { _ in nil },
                                          today: "", yesterday: "", capture: nil)
+    // 빈 화면의 빠져나갈 길. 여기가 죽으면 검색에 안 걸린 사람이 갇힌다.
+    let emptyProbe = WebChrome.libraryPage(days: [], selectedKey: nil, body: nil,
+                                           today: "2026-03-02", yesterday: "2026-03-01", capture: nil,
+                                           query: "budget", empty: .noMatch("budget"))
+    let probe10 = ClickProbe()
+    probe10.run(html: emptyProbe, targets: [("검색 지우기(빈 화면)", ".eact .chip")])
     let probe8 = ClickProbe()
     probe8.run(html: viewPage, targets: [("보기 옵션", ".orow .seg a:not(.on)"),
                                          ("레일 → 보기", ".nav[href=\"macrec-go:view\"]")])
-    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7, probe8, probe9].contains { $0.failed } ? 1 : 0)
+    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7, probe8, probe9, probe10]
+        .contains { $0.failed } ? 1 : 0)
 }
 
 /// 오프스크린 웹뷰 + 델리게이트. 창을 띄우지 않고도 네비게이션 정책까지 실제로 탄다.

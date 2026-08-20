@@ -272,6 +272,68 @@ extension WebChrome {
     }
 }
 
+// MARK: - 빈 라이브러리
+
+extension WebChrome {
+    /// 목록 칸의 빈 자리. 짧게 — 자세한 것은 문서 칸이 맡는다.
+    static func listEmptyHTML(_ reason: LibraryEmpty) -> String {
+        let text: String
+        switch reason {
+        case .notEmpty: return ""
+        case .never: text = t("Nothing here yet.<br>Recorded meetings will collect here.")
+        case .noMatch(let q): text = "\(t("No match for")) “\(esc(q))”"
+        case .noDigests: text = t("No daily digests yet.")
+        }
+        return "<div class=\"listempty\">\(text)</div>"
+    }
+
+    /// 문서 칸의 빈 자리.
+    ///
+    /// 전에는 어느 경우든 "왼쪽에서 하나 고르세요"였다. 목록이 비어 있을 때 그것은 거짓말이다 —
+    /// 고를 것이 없다. 처음 쓰는 사람이 제일 먼저 보는 화면이 그 거짓말이었다.
+    ///
+    /// 아직 아무것도 없을 때는 지금 앱이 무엇을 하고 있는지를 말한다. 그 답은 상태 줄이 이미
+    /// 갖고 있으므로(`todayHealth`) 새로 지어내지 않는다 — 문제가 있으면 그 줄과 버튼을 그대로
+    /// 보여주고, 없으면 기다리면 된다고 말한다. 걸러서 비었을 때는 빠져나갈 길을 준다.
+    static func docEmptyHTML(_ reason: LibraryEmpty, rows: [HealthRow] = []) -> String {
+        switch reason {
+        case .notEmpty:
+            return "<div class=\"blank\">\(t("Pick one on the left."))</div>"
+        case .noMatch(let q):
+            return emptySpace(head: "\(t("No match for")) “\(esc(q))”",
+                              sub: t("Search reads titles and the text inside every recording."),
+                              action: "<a class=\"chip\" href=\"macrec-find:\">\(t("Clear search"))</a>")
+        case .noDigests:
+            return emptySpace(head: t("No daily digests yet."),
+                              sub: t("A digest is written once a day, after the day's meetings are summarized."),
+                              action: "<a class=\"chip\" href=\"macrec-scope:all\">\(t("Show everything"))</a>")
+        case .never:
+            // 막는 것이 있으면 그것부터. 없으면 기다리는 것이 맞다고 말해 준다.
+            let blocking = rows.filter { $0.level != .ok }
+            let sub = blocking.isEmpty
+                ? t("Recording runs in the background. A meeting lands here once it ends and is transcribed.")
+                : t("Something is in the way. Until it is cleared, nothing will be recorded.")
+            return emptySpace(head: t("Nothing recorded yet"), sub: sub,
+                              action: "<a class=\"chip\" href=\"macrec-go:status\">\(t("Open status"))</a>",
+                              rows: blocking)
+        }
+    }
+
+    /// 빈 화면도 화면이다 — 가운데 한 줄이 아니라 다른 화면들과 같은 밴드 + 본문이다.
+    private static func emptySpace(head: String, sub: String, action: String,
+                                   rows: [HealthRow] = []) -> String
+    {
+        """
+        <div class="dg"><div class="dband thead">
+          <div class="eyebrow">\(t("Library"))</div>
+          <div class="ttitle">\(head)</div>
+          <div class="twhen">\(sub)</div>
+          <div class="eact">\(action)</div>
+        </div>\(rows.isEmpty ? "" : "<div class=\"sbody\">\(rows.map(healthRow).joined())</div>")</div>
+        """
+    }
+}
+
 // MARK: - 재생 막대
 
 extension WebChrome {
@@ -478,7 +540,7 @@ extension WebChrome {
     ///
     /// 빨강·노랑 줄은 사용자가 손쓸 수 있어야 한다. 예전 웹 상태 화면은 줄만 그리고 버튼이
     /// 없어서, "권한 없음"을 읽고도 이 창에서는 아무것도 못 했다.
-    private static func healthRow(_ r: HealthRow) -> String {
+    static func healthRow(_ r: HealthRow) -> String {
         "<div class=\"hrow\">\(mark(r.level))<div class=\"hb\"><b>\(esc(r.title))</b>"
             + "<span>\(esc(r.detail))</span></div>\(actionChip(r.action))</div>"
     }

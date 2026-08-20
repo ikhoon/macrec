@@ -68,6 +68,9 @@ enum WebChrome {
     .sfield{flex:1;min-width:0;background:var(--seg);border:1px solid transparent;border-radius:7px;
             color:var(--tx2);font:12.5px -apple-system,sans-serif;padding:6px 9px;outline:none}
     .sfield::placeholder{color:#8E8E99}
+    /* 브라우저가 그리는 지우기 버튼은 감춘다. 누르면 글자만 지우고 submit을 안 해서 목록이 그대로
+       남는다 — 지운 것처럼 보이는데 결과는 그대로인, 지우기 둘 중 하나가 거짓말이 된다. */
+    .sfield::-webkit-search-cancel-button{display:none}
     .sfield:focus{border-color:#3E3E46;background:#232327}
     .sclear{color:var(--dim);font-size:15px;padding:0 4px;cursor:default}
     .sclear:hover{color:var(--tx)}
@@ -174,6 +177,9 @@ enum WebChrome {
            font-variant-numeric:tabular-nums}
     .twhen .mlink{margin-left:0}
     .ttalk{margin-top:24px;max-width:420px}
+    /* 빈 화면의 버튼 하나. .figs에 넣었더니 flex 아이템이 늘어나 텍스트의 세 배짜리 알약이 됐다 */
+    .eact{display:flex;margin-top:24px}
+    .eact .chip{flex:none}
     .figs{display:flex;gap:40px;margin-top:26px;flex-wrap:wrap}
     .fig .n{font:600 28px/1 -apple-system,sans-serif;color:var(--tx);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
     .fig .n s{text-decoration:none;font-size:13px;font-weight:500;color:var(--tm);margin-left:3px}
@@ -446,9 +452,9 @@ extension WebChrome {
     static func rowKey(day: String, index: Int) -> String { "\(day)~\(index)" }
 
     static func listRows(_ days: [LibraryDay], selectedKey: String?, today: String, yesterday: String,
-                         snippets: [URL: String] = [:]) -> String
+                         snippets: [URL: String] = [:], empty: LibraryEmpty = .never) -> String
     {
-        guard !days.isEmpty else { return "<div class=\"listempty\">\(t("Nothing here yet.<br>Recorded meetings will collect here."))</div>" }
+        guard !days.isEmpty else { return listEmptyHTML(empty) }
         var out = "<div class=\"rows\">"
         for day in days {
             out += "<div class=\"day\">" + esc(dayHeadline(day.day, today: today, yesterday: yesterday)) + "</div>"
@@ -497,9 +503,10 @@ extension WebChrome {
                             capture: (title: String, level: String)?,
                             monthMode: Bool = false, digestOnly: Bool = false,
                             query: String = "", snippets: [URL: String] = [:],
-                            monthGrid: String? = nil, density: String = "normal") -> String
+                            monthGrid: String? = nil, density: String = "normal",
+                            empty: LibraryEmpty = .notEmpty, healthRows: [HealthRow] = []) -> String
     {
-        let doc = body ?? "<div class=\"blank\">\(t("Pick one on the left."))</div>"
+        let doc = body ?? docEmptyHTML(empty, rows: healthRows)
         // 목록 밀도는 표에서 온다. 모르는 값이면 보통 — 저장된 문자열을 그대로 CSS에 꽂으면
         // 아무 규칙도 안 걸린 화면이 조용히 나온다.
         let pad = listDensityPadding[density] ?? listDensityPadding["normal"]!
@@ -525,7 +532,7 @@ extension WebChrome {
         return page(sheet: sheet, rail: rail(section: "library", capture: capture),
                     list: listHeader(monthMode: monthMode, digestOnly: digestOnly, query: query)
                         + listRows(days, selectedKey: selectedKey, today: today, yesterday: yesterday,
-                                   snippets: snippets),
+                                   snippets: snippets, empty: empty),
                     doc: doc)
     }
 }

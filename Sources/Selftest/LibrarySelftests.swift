@@ -782,6 +782,26 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && !applyWebEvent(.find(query: "kickoff"), to: inMonth).state.monthMode
               // 지우는 것은 모드를 안 건드린다 — 달력을 보다가 ×를 눌렀는데 목록으로 튀면 안 된다.
               && applyWebEvent(.find(query: ""), to: inMonth).state.monthMode)
+    // 빈 화면. 셋은 서로 다른 이유이고 서로 다른 화면이 필요하다 — 전에는 어느 경우든 문서 칸에
+    // "왼쪽에서 하나 고르세요"였고, 목록이 비어 있을 때 그것은 거짓말이다. 고를 것이 없다.
+    check("빈 화면: 비어 있는 이유를 구분하고, 걸러서 빈 화면에는 빠져나갈 길이 있다",
+          libraryEmptyReason(hasAny: true, shownEmpty: false, query: "", digestOnly: false) == .notEmpty
+              && libraryEmptyReason(hasAny: false, shownEmpty: true, query: "", digestOnly: false) == .never
+              && libraryEmptyReason(hasAny: true, shownEmpty: true, query: " q ", digestOnly: false) == .noMatch("q")
+              && libraryEmptyReason(hasAny: true, shownEmpty: true, query: "", digestOnly: true) == .noDigests
+              // 둘 다 걸려 있으면 검색이 먼저다 — 사람이 방금 친 것이 그것이고 빠져나갈 길도 그쪽이다.
+              && libraryEmptyReason(hasAny: true, shownEmpty: true, query: "q", digestOnly: true) == .noMatch("q")
+              // 아직 아무것도 없을 때 "고르세요"는 거짓말이다.
+              && !WebChrome.docEmptyHTML(.never).contains(t("Pick one on the left."))
+              && WebChrome.docEmptyHTML(.notEmpty).contains(t("Pick one on the left."))
+              // 걸러서 빈 화면에는 되돌리는 주소가 있다.
+              && WebChrome.docEmptyHTML(.noMatch("q")).contains("macrec-find:")
+              && WebChrome.docEmptyHTML(.noDigests).contains("macrec-scope:all")
+              // 막고 있는 것이 있으면 그 줄과 버튼을 그대로 보여준다 — 새로 지어내지 않는다.
+              && WebChrome.docEmptyHTML(.never, rows: todayHealth(HealthInputs())).contains("macrec-act:grant")
+              // 아무 문제 없으면 문제 줄도 없다. 건강한 줄까지 나열하면 빈 화면이 상태 화면이 된다.
+              && !WebChrome.docEmptyHTML(.never, rows: [HealthRow(group: "g", title: "ok", detail: "d",
+                                                                  level: .ok, action: .none)]).contains("hrow"))
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"

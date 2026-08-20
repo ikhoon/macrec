@@ -62,6 +62,23 @@ let uiText: [String: [String: String]] = [
         ["ko": "아직 아무것도 없습니다.<br>회의가 녹음되면 여기에 쌓입니다.",
          "ja": "まだ何もありません。<br>録音された会議がここに集まります。"],
     "Pick one on the left.": ["ko": "왼쪽에서 하나 고르세요.", "ja": "左から選んでください。"],
+    "Nothing recorded yet": ["ko": "아직 녹음된 것이 없습니다", "ja": "まだ録音がありません"],
+    "Recording runs in the background. A meeting lands here once it ends and is transcribed.":
+        ["ko": "녹음은 백그라운드에서 돌고 있습니다. 회의가 끝나고 전사되면 여기에 놓입니다.",
+         "ja": "録音はバックグラウンドで動いています。会議が終わり文字起こしされるとここに並びます。"],
+    "Something is in the way. Until it is cleared, nothing will be recorded.":
+        ["ko": "막고 있는 것이 있습니다. 이것이 풀리기 전에는 아무것도 녹음되지 않습니다.",
+         "ja": "妨げているものがあります。これが解けるまで何も録音されません。"],
+    "Open status": ["ko": "상태 보기", "ja": "状態を見る"],
+    "No match for": ["ko": "찾은 것이 없습니다 —", "ja": "見つかりません —"],
+    "Search reads titles and the text inside every recording.":
+        ["ko": "검색은 제목과 모든 녹음의 본문을 함께 읽습니다.",
+         "ja": "検索はタイトルとすべての録音の本文を読みます。"],
+    "No daily digests yet.": ["ko": "아직 일간 다이제스트가 없습니다.", "ja": "まだデイリーダイジェストがありません。"],
+    "A digest is written once a day, after the day's meetings are summarized.":
+        ["ko": "다이제스트는 하루의 회의가 요약된 뒤 하루에 한 번 쓰입니다.",
+         "ja": "ダイジェストは一日の会議が要約されたあと、一日一回書かれます。"],
+    "Show everything": ["ko": "전체 보기", "ja": "すべて表示"],
     "Daily digest": ["ko": "일간 다이제스트", "ja": "デイリーダイジェスト"],
     "(untitled)": ["ko": "(제목 없음)", "ja": "(タイトルなし)"],
 

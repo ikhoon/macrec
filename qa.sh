@@ -407,7 +407,7 @@ s10quit() {
 # 예전에는 AppKit LibraryWindow를 렌더하는 library-snapshot이었다. 그 창을 지웠으므로 같은 자리를
 # 웹 창이 받는다 — 검사를 줄이지 않고 옮긴 것이다.
 s11() {
-  print -r -- "s11: web-window가 아홉 화면을 모두 그린다 (설치된 바이너리, 진짜 GUI)"
+  print -r -- "s11: web-window가 열 화면을 모두 그린다 (설치된 바이너리, 진짜 GUI)"
   local bin="/Applications/macrec.app/Contents/MacOS/macrec"
   [[ -x "$bin" ]] || bin="./macrec-stage.app/Contents/MacOS/macrec"
   if [[ ! -x "$bin" ]]; then skip "s11: macrec 바이너리 없음 (install.sh)"; return; fi
@@ -417,12 +417,12 @@ s11() {
   # 다이제스트 공간안 / 요약 문서 / 보기 옵션 / 상태 / 한국어. 각각이 실제 사용자가 도달하는
   # 화면이고, 하나라도 비면 그 경로가 죽은 것이다. 한국어 한 장은 번역이 화면에 어떻게 앉는지를
   # (줄바꿈, 폭, 잘림) 보기 위한 것 — 셀프테스트는 문자열만 보고 폭은 못 본다.
-  for f in empty default small month digest summary view status korean; do
+  for f in empty default small month digest summary view status korean nomatch; do
     [[ -s "$dir/$f.png" ]] || missing="$missing $f"
   done
   n=$(find "$dir" -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
-  if print -r -- "$out" | grep -q "web-window: 9 shots" && [[ "$n" -eq 9 && -z "$missing" ]]; then
-    pass "s11: 비어 있지 않은 아홉 화면 (빈 상태·목록·좁은 창·월·다이제스트·요약·보기·상태·한국어)"
+  if print -r -- "$out" | grep -q "web-window: 10 shots" && [[ "$n" -eq 10 && -z "$missing" ]]; then
+    pass "s11: 비어 있지 않은 열 화면 (빈 상태·목록·좁은 창·월·다이제스트·요약·보기·상태·한국어·검색 없음)"
   else
     fail "s11: web-window — $(print -r -- "$out" | tail -2 | tr '\n' ' ') (png=$n, 없음:$missing)"
   fi

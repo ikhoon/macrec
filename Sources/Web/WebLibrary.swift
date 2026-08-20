@@ -133,3 +133,25 @@ func rebindSelection(days: [LibraryDay], key: String?, anchor: LibraryAnchor?, u
     return (WebChrome.rowKey(day: d.day, index: hit.offset),
             LibraryAnchor(day: d.day, time: anchor.time, kind: anchor.kind, index: hit.offset))
 }
+
+// MARK: - 목록이 빈 이유
+
+/// 목록이 빈 이유. 셋은 서로 다른 화면이 필요하다 — "아직 아무것도 없다"와 "검색에 안 걸렸다"에
+/// 같은 말을 하면, 처음 쓰는 사람은 앱이 고장 났다고 읽고 찾던 사람은 라이브러리가 비었다고 읽는다.
+/// 그리고 걸러서 빈 화면에는 빠져나갈 길이 있어야 한다.
+enum LibraryEmpty: Equatable {
+    case notEmpty
+    case never              // 아직 아무것도 녹음되지 않았다
+    case noMatch(String)    // 검색에 걸린 것이 없다
+    case noDigests          // "요약만"에 걸린 것이 없다
+}
+
+func libraryEmptyReason(hasAny: Bool, shownEmpty: Bool, query: String, digestOnly: Bool) -> LibraryEmpty {
+    guard shownEmpty else { return .notEmpty }
+    guard hasAny else { return .never }
+    let q = query.trimmingCharacters(in: .whitespaces)
+    // 검색이 먼저다. 둘 다 걸려 있으면 사람이 방금 친 것은 검색어이고, 빠져나갈 길도 그쪽이다.
+    if !q.isEmpty { return .noMatch(q) }
+    if digestOnly { return .noDigests }
+    return .never
+}
