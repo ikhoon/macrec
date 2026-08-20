@@ -488,7 +488,9 @@ s14() {
   fi
   local dir="$SCRATCH/real" out
   out=$(MR_TRANSCRIPTS_DIR="$tdir" "$bin" web-window "$dir" --real 2>&1)
-  # 셋 = 기본 폭 / 좁은 창 / 월. 좁은 창이 따로 있는 이유는 제목이 거기서만 잘리기 때문이다.
+  # 기본 폭 / 좁은 창 / 월, 그리고 사이드카가 있으면 다이제스트. 좁은 창이 따로 있는 이유는
+  # 제목이 거기서만 잘리기 때문이고, 다이제스트는 이 창에서 가장 공들인 화면이기 때문이다.
+  # 다이제스트는 사이드카가 있는 날에만 나온다 — 없으면 그 한 장만 빠지고 나머지는 그대로다.
   if print -r -- "$out" | grep -q "real ✓" && [[ -s "$dir/real.png" && -s "$dir/real-narrow.png" \
      && -s "$dir/real-month.png" ]]; then
     pass "s14: $(print -r -- "$out" | head -1 | sed 's/web-window --real: //') — 세 화면 모두 비어 있지 않다"

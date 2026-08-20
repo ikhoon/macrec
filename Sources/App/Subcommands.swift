@@ -543,11 +543,28 @@ func renderRealLibrary(to dir: URL) -> Never {
                                       monthGrid: WebChrome.monthHTML(month: String(today.prefix(7)),
                                                                      entriesByDay: entriesByDayMap(days),
                                                                      today: today, selectedKey: nil))
+    // 가장 최근 다이제스트. 사이드카가 있으면 공간안으로 — 이 창에서 가장 공들인 화면인데
+    // 픽스처로만 봐 왔다.
+    var digestPage: String?
+    outerD: for d in days {
+        for (i, e) in d.entries.enumerated() where e.kind == .digest {
+            guard let side = try? String(contentsOfFile: structuredSidecarPath(digestPath: e.url.path),
+                                         encoding: .utf8),
+                let model = parseDigestSidecar(side) else { continue }
+            digestPage = WebChrome.libraryPage(days: days,
+                                               selectedKey: WebChrome.rowKey(day: d.day, index: i),
+                                               body: WebChrome.digestSpaceHTML(model), today: today,
+                                               yesterday: "", capture: ("Recording", "ok"))
+            break outerD
+        }
+    }
+    if digestPage == nil { print("web-window --real: 사이드카가 붙은 다이제스트가 없다") }
     var pending = 0, failed = false
     var keep: [WebSpikeRenderer] = []
     for (label, size, html) in [("real", NSSize(width: 1320, height: 860), page),
                                 ("real-narrow", NSSize(width: 820, height: 700), page),
                                 ("real-month", NSSize(width: 1320, height: 900), month)]
+        + (digestPage.map { [("real-digest", NSSize(width: 1320, height: 1100), $0)] } ?? [])
     {
         pending += 1
         let r = WebSpikeRenderer()
