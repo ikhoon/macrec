@@ -710,6 +710,33 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
           openSection("status") == "status" && openSection("view") == "view"
               && openSection("library") == "library" && openSection("nosuch") == "library"
               && openSection("") == "library")
+    // 삭제는 "딸린 파일을 휴지통으로 보냅니다"라고 약속한다. 창이 그 목록을 다시 적고 있었고,
+    // 다이제스트의 사이드카와 보관 정책이 바꿔 놓은 오디오(.wav↔.m4a)가 남았다 — 순수 함수가
+    // 이미 답하는 것을 두 번 적으면 한쪽만 고쳐진다.
+    do {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("macrec-del-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let md = root.appendingPathComponent("2026-03-02-1400-x.md")
+        let sum = root.appendingPathComponent("2026-03-02-1400-x-sum.md")
+        let m4a = root.appendingPathComponent("2026-03-02-1400-x.m4a")
+        let wav = root.appendingPathComponent("2026-03-02-1400-x.wav")
+        for u in [md, sum, m4a, wav] { try? "x".write(to: u, atomically: true, encoding: .utf8) }
+        let e = LibraryEntry(day: "2026-03-02", time: "14:00", title: "x", kind: .transcript,
+                             url: md, summaryURL: sum, audioURL: m4a)
+        // 보관 정책이 wav를 m4a로 바꿔 두면 항목은 m4a만 안다. 그래도 둘 다 가야 한다.
+        let set = libraryDeletionSet(e)
+        check("삭제: 트랜스크립트·요약·오디오 둘 다 목록에 들어간다 (약속한 대로)",
+              Set(set.map(\.lastPathComponent))
+                  == ["2026-03-02-1400-x.md", "2026-03-02-1400-x-sum.md",
+                      "2026-03-02-1400-x.m4a", "2026-03-02-1400-x.wav"]
+                  // 다이제스트는 구조화 사이드카가 함께 간다.
+                  && libraryDeletionSet(LibraryEntry(day: "2026-03-02", time: nil, title: nil, kind: .digest,
+                                                     url: root.appendingPathComponent("2026-03-02.md"),
+                                                     summaryURL: nil, audioURL: nil))
+                  .map(\.lastPathComponent) == ["2026-03-02.md", "2026-03-02.json"])
+        try? FileManager.default.removeItem(at: root)
+    }
     check("웹 창: 위쪽 띠를 누르면 창이 끌린다 (드래그 깊이 \(Int(dragDepth))pt)", dragDepth >= 44)
     // 언어 — 번역 빠진 문구는 영어로 새어 나온다. 사람 눈으로는 못 잡는다: 영어 화면에서는 원래
     // 영어고, 한국어 화면에서는 한 줄만 영어라 눈에 안 띈다. 그래서 모든 화면을 각 언어로 그린 뒤

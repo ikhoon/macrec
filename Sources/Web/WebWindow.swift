@@ -629,16 +629,22 @@ extension WebWindow {
     func trashEntry(rowKey: String) {
         guard let e = entryByKey(rowKey) else { return }
         stopPlayback()
-        for url in [e.url, e.summaryURL, e.audioURL].compactMap({ $0 }) {
+        // 무엇을 지울지는 이미 순수 함수가 답한다 — 다이제스트의 `.json` 사이드카와, 보관 정책이
+        // 하나를 다른 하나로 바꿔 놓은 `.wav`/`.m4a` 둘 다. 여기서 목록을 다시 적었더니 오디오
+        // 아카이브와 사이드카가 남았다. 확인 문구는 "딸린 파일을 휴지통으로"라고 약속한다.
+        for url in libraryDeletionSet(e) where FileManager.default.fileExists(atPath: url.path) {
             try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
         }
         reload()
     }
 
+    /// 자리로 지목한 줄. 마지막으로 그린 그 줄이어야 한다.
+    ///
+    /// 예전에는 여기서 라이브러리를 필터 없이 다시 훑었다. 자리 번호는 화면에 보이는(필터가 걸린)
+    /// 목록 기준이므로, 검색 중에 지우면 다른 회의가 휴지통으로 갔다. 삭제와 내보내기 버튼은 고른
+    /// 줄의 문서 머리에만 있으므로, 그 줄은 화면을 만들 때 이미 푼 값이다.
     private func entryByKey(_ key: String) -> LibraryEntry? {
-        guard let sep = key.lastIndex(of: "~"), let i = Int(key[key.index(after: sep)...]) else { return nil }
-        let day = String(key[key.startIndex..<sep])
-        guard let d = scanForWindow().first(where: { $0.day == day }), i < d.entries.count else { return nil }
-        return d.entries[i]
+        guard key == builtKey else { return nil }
+        return builtEntry
     }
 }
