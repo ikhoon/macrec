@@ -171,10 +171,14 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         // 목록 밀도는 표에서 온다. 모르는 값이 그대로 CSS에 꽂히면 아무 규칙도 안 걸린 화면이
         // 조용히 나온다 — 저장된 문자열을 믿지 않는다.
         check("목록 밀도: 표에 있는 값만 규칙이 되고, 모르는 값은 보통으로 떨어진다",
-              WebChrome.listDensityPadding.keys.sorted() == ["normal", "roomy", "tight"]
+              WebChrome.listDensity.keys.sorted() == ["normal", "roomy", "tight"]
                   && viewOption(key: "webListDensity").map { o in
-                      o.choices.allSatisfy { WebChrome.listDensityPadding[$0.id] != nil }
-                  } == true)
+                      o.choices.allSatisfy { WebChrome.listDensity[$0.id] != nil }
+                  } == true
+                  // 촘촘할수록 제목 줄 수도 줄어든다 — 여백만 줄이고 줄 수를 그대로 두면
+                  // "촘촘"이 오히려 행을 더 높게 만든다.
+                  && WebChrome.listDensity["tight"]!.lines < WebChrome.listDensity["normal"]!.lines
+                  && WebChrome.listDensity["normal"]!.lines < WebChrome.listDensity["roomy"]!.lines)
     }
 
     // #34: the tray "summary:" row opens IN-APP — libraryEntryToSelect finds the row for a given file.

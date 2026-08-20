@@ -92,7 +92,11 @@ enum WebChrome {
     .row .k{color:var(--dim);flex:none;display:flex;align-items:center;height:19px}
     .row.on .k{color:var(--tm)}
     .row .n{color:var(--tx2);min-width:0;overflow:hidden}
-    .row .n{white-space:nowrap;text-overflow:ellipsis}
+    /* 제목은 목록에서 사람이 실제로 훑는 것이다. 실제 회의 제목은 길어서(팀 이름 + 회의 종류 +
+       주기) 한 줄로 자르면 거의 전부가 "..."이 된다. 몇 줄까지 보여줄지는 밀도 옵션이 정한다 —
+       촘촘을 고른 사람은 한 줄을, 넉넉을 고른 사람은 세 줄을 원한 것이다. */
+    .row .nm{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;
+             -webkit-line-clamp:var(--rowlines,2)}
     .row.on{background:var(--sel);border-left-color:var(--sig)}
     .row.on .n{color:var(--tx)} .row.on .t{color:var(--sig)}
     .listempty{padding:40px 20px;text-align:center;color:var(--dim);font-size:12.5px}
@@ -473,7 +477,8 @@ extension WebChrome {
                 let on = selectedKey == key ? " on" : ""
                 let name = e.kind == .digest ? t("Daily digest") : (e.title ?? t("(untitled)"))
                 out += "<a class=\"row\(on)\" href=\"macrec-open:\(esc(key))\" title=\"\(esc(libraryRowText(e)))\">"
-                    + kindIcon(e.kind) + rowTime(e.time) + "<span class=\"n\">\(esc(name))"
+                    + kindIcon(e.kind) + rowTime(e.time)
+                    + "<span class=\"n\"><span class=\"nm\">\(esc(name))</span>"
                     + (snippets[e.url].map { "<i class=\"sn\">\(esc($0))</i>" } ?? "")
                     + "</span></a>"
             }
@@ -512,8 +517,11 @@ extension WebChrome {
     /// 날짜 한 줄 + 칩 n줄 + 넘침 한 줄 + 위아래 여백.
     static var monthCellMinHeight: Int { 16 + monthCellChipLimit * 17 + 15 + 14 }
 
-    /// 목록 밀도 = 한 줄의 위아래 여백. 값은 표에 있고 코드에는 해석하는 길 하나뿐이다.
-    static let listDensityPadding = ["roomy": "14px", "normal": "9px", "tight": "5px"]
+    /// 목록 밀도 = 한 줄의 위아래 여백과, 제목이 쓸 수 있는 줄 수. 값은 표에 있고 코드에는
+    /// 해석하는 길 하나뿐이다.
+    static let listDensity: [String: (pad: String, lines: Int)] = [
+        "roomy": ("14px", 3), "normal": ("9px", 2), "tight": ("5px", 1),
+    ]
 
     static func libraryPage(section: String = "library", days: [LibraryDay], selectedKey: String?, body: String?,
                             today: String, yesterday: String,
@@ -526,8 +534,8 @@ extension WebChrome {
         let doc = body ?? docEmptyHTML(empty, rows: healthRows)
         // 목록 밀도는 표에서 온다. 모르는 값이면 보통 — 저장된 문자열을 그대로 CSS에 꽂으면
         // 아무 규칙도 안 걸린 화면이 조용히 나온다.
-        let pad = listDensityPadding[density] ?? listDensityPadding["normal"]!
-        let sheet = css + "\n.row{padding-top:\(pad);padding-bottom:\(pad)}"
+        let d = listDensity[density] ?? listDensity["normal"]!
+        let sheet = css + "\n.row{padding-top:\(d.pad);padding-bottom:\(d.pad);--rowlines:\(d.lines)}"
         // 월 모드에서는 목록 컬럼을 그리드가 대신한다. 좁은 컬럼에 달력을 우겨넣으면 칩이 전부
         // 잘려서 아무것도 못 읽는다.
         if section == "library", let grid = monthGrid {
