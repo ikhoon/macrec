@@ -379,6 +379,10 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     let dir = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/macrec-web-window")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     NSApplication.shared.setActivationPolicy(.accessory)
+    // --real: 픽스처가 아니라 이 기계의 실제 라이브러리를 그린다. 픽스처는 여섯 줄이고 실제는
+    // 수백 줄이라, 긴 제목·많은 날짜·스크롤에서만 나오는 결함은 픽스처로 영원히 안 보인다.
+    // 경로는 MR_TRANSCRIPTS_DIR 등 환경변수로 온다(스냅샷은 일회용 저장소를 쓴다).
+    if args.contains("--real") { renderRealLibrary(to: dir) }
     let days = libraryFixtureDays()
     // 첫날의 두 번째 행(킥오프)을 고른 상태로 — 자리로 지목한다.
     // 두 화면 다 — 목록의 문서는 악보 트랜스크립트, 그리고 다이제스트는 공간안.
@@ -388,7 +392,7 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     let body = WebChrome.docActions(rowKey: docKey, canExport: true, pendingDelete: false,
                                     tabs: docTabs, currentTab: "transcript")
         + WebChrome.transcriptDocHTML(title: "project kickoff", day: "2026-03-02",
-                                      text: SnapshotFixture.md, startSeconds: 14 * 3600,
+                                      text: SnapshotFixture.md, audioDuration: 3600,
                                       elapsed: true, showSilence: true, seekable: true)
         // 재생 막대까지 — 오디오가 있는 회의가 실제로 어떻게 보이는지가 이 화면의 절반이다.
         + WebChrome.playerHTML(duration: 3600, at: 742, playing: true)
@@ -469,7 +473,7 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
                                                                       tabs: docTabs, currentTab: "transcript")
                                                + WebChrome.transcriptDocHTML(
                                                    title: "프로젝트 킥오프", day: "2026-03-02",
-                                                   text: SnapshotFixture.md, startSeconds: 14 * 3600,
+                                                   text: SnapshotFixture.md, audioDuration: 3600,
                                                    elapsed: true, showSilence: true, seekable: true)
                                                + WebChrome.playerHTML(duration: 3600, at: 742, playing: true),
                                            today: "2026-03-02", yesterday: "2026-03-01",
@@ -509,6 +513,68 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     while pending > 0, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1)) }
     print(failed || saved == 0 ? "web-window: FAILED" : "web-window: \(saved) shots → \(dir.path)")
     exit(failed || saved == 0 ? 1 : 0)
+}
+
+/// 이 기계의 실제 라이브러리를 그린다. 픽스처로는 못 보는 것들 — 긴 제목이 어떻게 잘리는지, 날짜가
+/// 수십 개일 때 목록이 어떤지, 실제 트랜스크립트의 머리가 읽히는지.
+@MainActor
+func renderRealLibrary(to dir: URL) -> Never {
+    let days = scanRealLibrary()
+    guard !days.isEmpty else {
+        print("web-window --real: 라이브러리가 비어 있다 (MR_TRANSCRIPTS_DIR을 확인)")
+        exit(1)
+    }
+    let entries = days.flatMap(\.entries)
+    print("web-window --real: \(days.count)일 \(entries.count)건")
+    // 가장 최근 트랜스크립트 하나를 연 화면. 실제 문서가 실제 머리와 함께 그려지는지가 요점이다.
+    var body: String?
+    var key: String?
+    outer: for d in days {
+        for (i, e) in d.entries.enumerated() where e.kind == .transcript {
+            guard let text = try? String(contentsOf: e.url, encoding: .utf8) else { continue }
+            key = WebChrome.rowKey(day: d.day, index: i)
+            body = WebChrome.docActions(rowKey: key!, canExport: true, pendingDelete: false,
+                                        tabs: e.summaryURL == nil ? [] : docTabs, currentTab: "transcript")
+                + WebChrome.transcriptDocHTML(title: e.title ?? t("(untitled)"), day: e.day, text: text,
+                                              audioDuration: e.audioURL.flatMap { try? AVAudioPlayer(contentsOf: $0) }?.duration,
+                                              elapsed: true, showSilence: true, seekable: e.audioURL != nil)
+            break outer
+        }
+    }
+    let today = WebWindow.dayString(Date())
+    let page = WebChrome.libraryPage(days: days, selectedKey: key, body: body, today: today,
+                                     yesterday: WebWindow.dayString(Date().addingTimeInterval(-86400)),
+                                     capture: ("Recording", "ok"))
+    let month = WebChrome.libraryPage(days: days, selectedKey: nil, body: nil, today: today,
+                                      yesterday: "", capture: ("Recording", "ok"),
+                                      monthGrid: WebChrome.monthHTML(month: String(today.prefix(7)),
+                                                                     entriesByDay: entriesByDayMap(days),
+                                                                     today: today, selectedKey: nil))
+    var pending = 0, failed = false
+    var keep: [WebSpikeRenderer] = []
+    for (label, size, html) in [("real", NSSize(width: 1320, height: 860), page),
+                                ("real-narrow", NSSize(width: 820, height: 700), page),
+                                ("real-month", NSSize(width: 1320, height: 900), month)]
+    {
+        pending += 1
+        let r = WebSpikeRenderer()
+        keep.append(r)
+        r.render(html: html, size: size, appearance: .darkAqua) { img in
+            defer { pending -= 1 }
+            guard let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  !snapshotIsBlank(rep), let png = rep.representation(using: .png, properties: [:])
+            else {
+                print("web-window --real: \(label) BLANK or FAILED")
+                failed = true
+                return
+            }
+            try? png.write(to: dir.appendingPathComponent("\(label).png"))
+            print("web-window --real: \(label) ✓")
+        }
+    }
+    let deadline = Date().addingTimeInterval(30)
+    while pending > 0, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1)) }
+    exit(failed ? 1 : 0)
 }
 
 /// web-click — 실제 WKWebView에 페이지를 싣고 JS로 진짜 클릭을 일으켜, 델리게이트가 이벤트를

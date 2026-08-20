@@ -104,6 +104,24 @@ func scoreLines(_ text: String, startSeconds: Int) -> [ScoreLine] {
     }
 }
 
+/// 오디오 파일이 시작한 벽시계 시각(초).
+///
+/// 스탬프는 "세그먼트 시작 + whisper 오프셋"인 벽시계이고, 저장되는 오디오는 세그먼트 전체다.
+/// 그런데 파일 이름의 시각은 캘린더 이벤트의 시작이라 둘이 다르다 — 12:00에 시작한 세그먼트를
+/// 12:30 회의 이름으로 저장하면, 그 이름을 기준으로 잰 seek이 30분씩 어긋난다. 실제 파일로
+/// 확인했다: `2026-08-03-1230-…`, 첫 스탬프 12:00:28, 마지막 12:59:34, WAV 3599.99초.
+///
+/// 세그먼트 회전은 시계에 맞춰 돈다(정시). 그래서 첫 스탬프가 속한 정시가 시작점이다. 회전 주기를
+/// 줄여 놓았거나 세그먼트가 한 시간을 넘겼을 때를 위해, "마지막 스탬프는 오디오 길이 안에 있다"는
+/// 부등식으로 한 번 더 조인다 — 지어낸 규칙이 아니라 파일이 스스로 만족해야 하는 사실이다.
+func transcriptAudioStartSeconds(firstStamp: Int, lastStamp: Int, audioDuration: Double?) -> Int {
+    let hourFloor = firstStamp - firstStamp % 3600
+    guard let d = audioDuration, d > 0 else { return hourFloor }
+    // 오디오 안에 마지막 스탬프가 들어오려면 시작은 이보다 이를 수 없다.
+    let latestPossible = lastStamp - Int(d)
+    return max(hourFloor, min(latestPossible, firstStamp))
+}
+
 /// 줄 사이의 침묵. i번째 줄 앞에 놓을 간격(초)을 돌려준다 — 없으면 nil.
 func scoreSilences(_ lines: [ScoreLine], threshold: Int = scoreSilenceSeconds) -> [Int: Int] {
     var out: [Int: Int] = [:]
@@ -422,10 +440,16 @@ extension WebChrome {
     ///
     /// 스탬프가 하나도 없으면 빈 문자열. 트랜스크립트 모양이 아닌 파일에 "길이 30분"을 그리면
     /// 없는 사실을 그리는 것이므로, 부르는 쪽이 원래 마크다운으로 떨어진다.
-    static func transcriptDocHTML(title: String, day: String, text: String, startSeconds: Int,
+    static func transcriptDocHTML(title: String, day: String, text: String, audioDuration: Double?,
                                   elapsed: Bool, showSilence: Bool, seekable: Bool) -> String
     {
-        let score = scoreHTML(text, startSeconds: startSeconds, elapsed: elapsed,
+        // 시작점은 파일이 정한다. 부르는 쪽이 각자 정하면 seek이 가리키는 곳과 화면이 적는 경과가
+        // 갈린다 — 그 둘은 같은 숫자여야 한다.
+        let clocks = scoreLines(text, startSeconds: 0).map(\.clock)
+        let start = clocks.isEmpty ? 0
+            : transcriptAudioStartSeconds(firstStamp: clocks.first!, lastStamp: clocks.last!,
+                                          audioDuration: audioDuration)
+        let score = scoreHTML(text, startSeconds: start, elapsed: elapsed,
                               showSilence: showSilence, seekable: seekable)
         guard !score.isEmpty else { return "" }
         let head = parseTranscriptHead(text)

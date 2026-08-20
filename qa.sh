@@ -472,8 +472,33 @@ s12() {
   fi
 }
 
+# ---- s14 — 이 기계의 REAL 라이브러리를 실제로 그린다 -------------------------------------------
+# 픽스처는 여섯 줄이고 실제는 수백 줄이다. 긴 제목이 어떻게 잘리는지, 날짜가 수십 개일 때 목록이
+# 어떤지, 실제 트랜스크립트의 머리가 읽히는지는 픽스처로 영원히 안 보인다 — 스탬프 기준점이 30분씩
+# 어긋나던 결함도 실제 파일을 렌더해서야 나왔다. 경로는 앱 자신의 config에서 읽는다(추측 금지).
+s14() {
+  print -r -- "s14: 실제 라이브러리를 그린다 (이 기계의 진짜 트랜스크립트)"
+  local bin="/Applications/macrec.app/Contents/MacOS/macrec"
+  [[ -x "$bin" ]] || bin="./macrec-stage.app/Contents/MacOS/macrec"
+  if [[ ! -x "$bin" ]]; then skip "s14: macrec 바이너리 없음"; return; fi
+  local tdir; tdir=$("$bin" config 2>/dev/null | sed -n 's/.*transcriptsDir=\(.*\)$/\1/p' | head -1)
+  if [[ -z "$tdir" || ! -d "$tdir" ]]; then skip "s14: transcriptsDir을 못 읽었다"; return; fi
+  if [[ -z $(find "$tdir" -name '*.md' -print -quit 2>/dev/null) ]]; then
+    skip "s14: 라이브러리가 비어 있다 ($tdir)"; return
+  fi
+  local dir="$SCRATCH/real" out
+  out=$(MR_TRANSCRIPTS_DIR="$tdir" "$bin" web-window "$dir" --real 2>&1)
+  # 셋 = 기본 폭 / 좁은 창 / 월. 좁은 창이 따로 있는 이유는 제목이 거기서만 잘리기 때문이다.
+  if print -r -- "$out" | grep -q "real ✓" && [[ -s "$dir/real.png" && -s "$dir/real-narrow.png" \
+     && -s "$dir/real-month.png" ]]; then
+    pass "s14: $(print -r -- "$out" | head -1 | sed 's/web-window --real: //') — 세 화면 모두 비어 있지 않다"
+  else
+    fail "s14: 실제 라이브러리 렌더 실패 — $(print -r -- "$out" | tail -2 | tr '\n' ' ')"
+  fi
+}
+
 print -r -- "macrec QA (tier 2) — scratch: $SCRATCH"
-if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; s12; s13; else for s in "$@"; do "$s"; done; fi
+if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; s12; s13; s14; else for s in "$@"; do "$s"; done; fi
 print -r -- ""
 print -r -- "qa: $PASS passed, $FAIL failed, $SKIP skipped"
 [[ $FAIL -eq 0 ]] || exit 1

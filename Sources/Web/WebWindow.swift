@@ -404,8 +404,11 @@ extension WebWindow {
         // 요약은 마크다운 그대로. 스탬프 채점(scoreHTML)은 트랜스크립트의 모양이지 요약의 모양이
         // 아니다.
         if url != e.url { return WebDetail.renderBody(text, baseURL: url) }
+        // 오디오 길이는 시작점을 조이는 데 쓴다(transcriptAudioStartSeconds). 재생 막대가 어차피
+        // 여는 그 플레이어다.
+        let duration = e.audioURL.flatMap { loadPlayer($0) }?.duration
         let doc = WebChrome.transcriptDocHTML(title: e.title ?? t("(untitled)"), day: e.day, text: text,
-                                              startSeconds: e.time.flatMap(transcriptStartSeconds) ?? 0,
+                                              audioDuration: duration,
                                               elapsed: stampElapsed, showSilence: showSilence,
                                               seekable: e.audioURL != nil)
         // 스탬프가 없으면 악보가 아니라 그냥 문서다 — 원래 마크다운 그대로 그린다.

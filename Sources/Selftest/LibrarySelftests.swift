@@ -663,14 +663,14 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     // 문서 한 장을 만드는 것은 창과 스냅샷이 같은 함수다. 스탬프가 없으면 빈 문자열을 돌려주고,
     // 그때 부르는 쪽이 원래 마크다운으로 떨어진다 — 회의 아닌 파일에 "길이 30분"을 그리지 않는다.
     let docWithStamps = WebChrome.transcriptDocHTML(title: "킥오프", day: "2026-03-02",
-                                                    text: SnapshotFixture.md, startSeconds: 14 * 3600,
+                                                    text: SnapshotFixture.md, audioDuration: 3600,
                                                     elapsed: true, showSilence: true, seekable: true)
     check("트랜스크립트 문서: 머리+악보가 한 함수에서 나오고, 스탬프가 없으면 빈 문자열",
           docWithStamps.contains("킥오프") && docWithStamps.contains("dband thead")
               && docWithStamps.contains("class=\"score\"")
               && docWithStamps.contains("Length")
               && WebChrome.transcriptDocHTML(title: "x", day: "2026-03-02", text: "# 스탬프 없음",
-                                             startSeconds: 0, elapsed: true, showSilence: true,
+                                             audioDuration: nil, elapsed: true, showSilence: true,
                                              seekable: false).isEmpty)
     // 본문 검색 캐시 — 검색어가 살아 있는 동안 화면을 다시 그릴 때마다 라이브러리를 통째로 다시
     // 읽고 있었다(195개 6MB). 안 바뀐 파일은 캐시에서 나오고, 바뀐 파일만 다시 읽는다.
@@ -738,7 +738,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
             out += WebChrome.playerHTML(duration: 3600, at: 60, playing: true)
             out += WebChrome.playerHTML(duration: 3600, at: 60, playing: false)
             out += WebChrome.transcriptDocHTML(title: "t", day: "2026-03-02", text: SnapshotFixture.md,
-                                               startSeconds: 14 * 3600, elapsed: true,
+                                               audioDuration: 3600, elapsed: true,
                                                showSilence: true, seekable: true)
             out += parseDigestSidecar(langSide).map { WebChrome.digestSpaceHTML($0) } ?? ""
             out += WebChrome.libraryPage(days: [], selectedKey: nil, body: nil,
@@ -802,6 +802,28 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               // 아무 문제 없으면 문제 줄도 없다. 건강한 줄까지 나열하면 빈 화면이 상태 화면이 된다.
               && !WebChrome.docEmptyHTML(.never, rows: [HealthRow(group: "g", title: "ok", detail: "d",
                                                                   level: .ok, action: .none)]).contains("hrow"))
+    // 스탬프의 기준점 — 실제 파일이 잡은 결함이다. 스탬프는 "세그먼트 시작 + whisper 오프셋"인
+    // 벽시계이고 오디오는 세그먼트 전체인데, 파일 이름의 시각은 캘린더 이벤트의 시작이다. 그 이름을
+    // 기준으로 재면 seek이 그 차이만큼 어긋난다. 아래 숫자는 실제 볼트 파일에서 그대로 가져왔다.
+    check("스탬프 기준점: 오디오가 시작한 정시를 잡는다 (회의 이름의 시각이 아니라)",
+          // 2026-08-03-1230 회의: 첫 12:00:28, 마지막 12:59:34, WAV 3599.99초 → 12:00 시작.
+          transcriptAudioStartSeconds(firstStamp: 12 * 3600 + 28, lastStamp: 12 * 3600 + 59 * 60 + 34,
+                                      audioDuration: 3599.992) == 12 * 3600
+              // 그 파일의 12:31:00 줄은 오디오의 1860초 자리다. 회의 시작(12:30)으로 재면 60초 —
+              // 30분 어긋난 곳에서 재생이 시작된다.
+              && transcriptSeekOffset(lineSeconds: 12 * 3600 + 1860, startSeconds: 12 * 3600) == 1860
+              && transcriptSeekOffset(lineSeconds: 12 * 3600 + 1860, startSeconds: 12 * 3600 + 1800) == 60
+              // 한 시간을 넘긴 세그먼트: 01:00:03~01:52:29, WAV 3159초 → 정시(01:00)가 맞는다.
+              && transcriptAudioStartSeconds(firstStamp: 3603, lastStamp: 6749,
+                                             audioDuration: 3159.06) == 3600
+              // 회전 주기가 짧으면 정시는 너무 이르다. "마지막 스탬프는 오디오 안에 있다"가 조인다.
+              && transcriptAudioStartSeconds(firstStamp: 12 * 3600 + 1830, lastStamp: 12 * 3600 + 2400,
+                                             audioDuration: 900) == 12 * 3600 + 1500
+              // 첫 스탬프보다 늦게 시작할 수는 없다 — 부등식이 그쪽으로 넘어가면 첫 스탬프에 멈춘다.
+              && transcriptAudioStartSeconds(firstStamp: 100, lastStamp: 200, audioDuration: 10) == 100
+              // 오디오가 없으면 조일 것이 없다. 그래도 정시는 이름보다 낫다.
+              && transcriptAudioStartSeconds(firstStamp: 12 * 3600 + 28, lastStamp: 12 * 3600 + 3000,
+                                             audioDuration: nil) == 12 * 3600)
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"
