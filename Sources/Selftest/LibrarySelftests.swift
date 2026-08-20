@@ -794,6 +794,21 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && libraryMetadataMatches(e, filter: "회의")
                   && !libraryMetadataMatches(e, filter: "결재선"))
     }
+    // 파일 이름을 그대로 옮겨 적은 첫 H1은 제목이 아니라 파일 이름이다. 볼트의 요약 200개가
+    // 제목 둘을 얹고 있다(파이프라인은 고쳤지만 이미 저장된 것은 그대로다).
+    check("문서: 파일 이름을 옮겨 적은 첫 H1만 걷어내고, 진짜 제목은 남긴다",
+          strippedSlugHeading("# 2026-08-20-1030-team-sync\n\n# Team sync summary\n\nbody",
+                              stem: "2026-08-20-1030-team-sync") == "# Team sync summary\n\nbody"
+              // 하이픈을 편 모양도 같은 것으로 본다.
+              && strippedSlugHeading("# 2026 08 20 team sync\n\nbody", stem: "2026-08-20-team-sync")
+              == "body"
+              // 진짜 제목은 절대 안 지운다 — 슬러그 하나 남는 편이 제목을 잃는 것보다 낫다.
+              && strippedSlugHeading("# Team sync summary\n\nbody", stem: "2026-08-20-1030-team-sync")
+              == "# Team sync summary\n\nbody"
+              // H1이 아니면 손대지 않는다.
+              && strippedSlugHeading("## 2026-08-20-x\n\nbody", stem: "2026-08-20-x")
+              == "## 2026-08-20-x\n\nbody"
+              && strippedSlugHeading("", stem: "x") == "")
     check("웹 창: 위쪽 띠를 누르면 창이 끌린다 (드래그 깊이 \(Int(dragDepth))pt)", dragDepth >= 44)
     // 언어 — 번역 빠진 문구는 영어로 새어 나온다. 사람 눈으로는 못 잡는다: 영어 화면에서는 원래
     // 영어고, 한국어 화면에서는 한 줄만 영어라 눈에 안 띈다. 그래서 모든 화면을 각 언어로 그린 뒤

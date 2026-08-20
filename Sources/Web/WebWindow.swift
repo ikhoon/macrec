@@ -503,14 +503,21 @@ extension WebWindow {
                 : WebChrome.digestSpaceHTML(model)
         }
         // 요약은 마크다운 그대로. 스탬프 채점(scoreHTML)은 트랜스크립트의 모양이지 요약의 모양이
-        // 아니다.
-        if url != e.url { return WebDetail.renderBody(text, baseURL: url) }
+        // 아니다. 파일 이름을 옮겨 적은 첫 H1은 걷어낸다 — 제목이 아니라 파일 이름이고, 러너가
+        // 쓴 진짜 제목이 바로 아래 있다.
+        if url != e.url {
+            let stem = url.deletingPathExtension().lastPathComponent
+            return WebDetail.renderBody(strippedSlugHeading(text, stem: stem), baseURL: url)
+        }
         let doc = WebChrome.transcriptDocHTML(title: e.title ?? t("(untitled)"), day: e.day, text: text,
                                               audioDuration: audioDuration(of: e),
                                               elapsed: stampElapsed, showSilence: showSilence,
                                               seekable: e.audioURL != nil)
-        // 스탬프가 없으면 악보가 아니라 그냥 문서다 — 원래 마크다운 그대로 그린다.
-        return doc.isEmpty ? WebDetail.renderBody(text, baseURL: e.url) : doc
+        // 스탬프가 없으면 악보가 아니라 그냥 문서다 — 원래 마크다운 그대로 그린다. 다이제스트의
+        // "텍스트" 보기가 여기로 온다.
+        guard doc.isEmpty else { return doc }
+        let stem = e.url.deletingPathExtension().lastPathComponent
+        return WebDetail.renderBody(strippedSlugHeading(text, stem: stem), baseURL: e.url)
     }
 
     private func captureLine() -> (title: String, level: String)? {

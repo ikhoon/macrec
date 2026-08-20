@@ -543,8 +543,11 @@ func renderRealLibrary(to dir: URL) -> Never {
         for (i, e) in d.entries.enumerated() where e.kind == .transcript {
             guard let text = try? String(contentsOf: e.url, encoding: .utf8) else { continue }
             key = WebChrome.rowKey(day: d.day, index: i)
+            // 요약이 있는 회의를 고른다 — 요약 화면은 실제 파일에서만 보이는 문제가 있다(볼트의
+            // 요약에는 파일 이름 H1과 러너 제목이 겹쳐 있다).
+            guard e.summaryURL != nil else { continue }
             body = WebChrome.docActions(rowKey: key!, canExport: true, pendingDelete: false,
-                                        tabs: e.summaryURL == nil ? [] : docTabs, currentTab: "transcript")
+                                        tabs: docTabs, currentTab: "transcript")
                 + WebChrome.transcriptDocHTML(title: e.title ?? t("(untitled)"), day: e.day, text: text,
                                               audioDuration: e.audioURL.flatMap { try? AVAudioPlayer(contentsOf: $0) }?.duration,
                                               elapsed: true, showSilence: true, seekable: e.audioURL != nil)
@@ -555,6 +558,19 @@ func renderRealLibrary(to dir: URL) -> Never {
     let page = WebChrome.libraryPage(days: days, selectedKey: key, body: body, today: today,
                                      yesterday: WebWindow.dayString(Date().addingTimeInterval(-86400)),
                                      capture: ("Recording", "ok"))
+    // 같은 회의의 요약 화면. 실제 요약 파일이 어떻게 앉는지는 이것으로만 보인다.
+    var summaryReal: String?
+    if let k = key, let e = libraryEntry(at: k, in: days), let sum = e.summaryURL,
+       let text = try? String(contentsOf: sum, encoding: .utf8)
+    {
+        summaryReal = WebChrome.libraryPage(
+            days: days, selectedKey: k,
+            body: WebChrome.docActions(rowKey: k, canExport: true, pendingDelete: false,
+                                       tabs: docTabs, currentTab: "summary")
+                + WebDetail.renderBody(strippedSlugHeading(text, stem: sum.deletingPathExtension()
+                        .lastPathComponent), baseURL: sum),
+            today: today, yesterday: "", capture: ("Recording", "ok"))
+    }
     let month = WebChrome.libraryPage(days: days, selectedKey: nil, body: nil, today: today,
                                       yesterday: "", capture: ("Recording", "ok"),
                                       monthGrid: WebChrome.monthHTML(month: String(today.prefix(7)),
@@ -582,6 +598,7 @@ func renderRealLibrary(to dir: URL) -> Never {
                                 ("real-narrow", NSSize(width: 820, height: 700), page),
                                 ("real-month", NSSize(width: 1320, height: 900), month)]
         + (digestPage.map { [("real-digest", NSSize(width: 1320, height: 1100), $0)] } ?? [])
+        + (summaryReal.map { [("real-summary", NSSize(width: 1320, height: 900), $0)] } ?? [])
     {
         pending += 1
         let r = WebSpikeRenderer()

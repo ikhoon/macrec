@@ -215,3 +215,21 @@ func searchSnippet(_ body: String, term: String, context: Int = 40) -> String? {
     if end < line.endIndex { snip += " …" }
     return snip
 }
+
+/// 문서 첫 줄의 H1이 파일 이름을 그대로 옮겨 적은 것이면 걷어낸다.
+///
+/// 파이프라인이 파일 이름으로 H1을 무조건 붙이고 있었고, 러너도 대개 자기 제목을 쓴다. 그래서
+/// 볼트의 요약과 다이제스트에는 제목이 둘씩 쌓였다 — 슬러그 하나, 사람이 읽는 문장 하나.
+/// 파이프라인은 고쳤지만 이미 저장된 200개는 그대로이므로, 화면에서 걷어낸다.
+///
+/// 슬러그와 "같다"는 판정은 좁게 한다: 그대로거나, 하이픈을 공백으로 편 것. 진짜 제목을 지우는
+/// 것보다 슬러그 하나를 남기는 편이 훨씬 낫다.
+func strippedSlugHeading(_ text: String, stem: String) -> String {
+    var lines = text.components(separatedBy: "\n")
+    guard let first = lines.first, first.hasPrefix("# ") else { return text }
+    let head = String(first.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+    guard head == stem || head == stem.replacingOccurrences(of: "-", with: " ") else { return text }
+    lines.removeFirst()
+    while lines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeFirst() }
+    return lines.joined(separator: "\n")
+}
