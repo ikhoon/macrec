@@ -399,29 +399,31 @@ s10quit() {
   launchctl kickstart "gui/$(id -u)/com.ikhoon.macrec" 2>/dev/null || true
 }
 
-# ---- s11 — the INSTALLED binary renders the Library window in both appearances (real GUI) -----------
-# Tier-2 for UI/library changes: the pure decisions ride `macrec selftest`, but only running the real
-# deployed .app in a real GUI session proves the window it renders is not blank/broken. The subcommand
-# uses fixture data (no real meeting names) and a throwaway store, so it never touches the user's state.
+# ---- s11 — 설치된 바이너리가 웹 창의 모든 화면을 실제로 그린다 (진짜 GUI) --------------------
+# UI 변경의 Tier-2: 순수 결정은 `macrec selftest`가 보지만, 실제로 배포된 .app이 진짜 GUI 세션에서
+# 그리는 화면이 비어 있지 않다는 것은 이것만 증명한다. 픽스처 데이터 + 일회용 저장소라 사용자
+# 상태를 건드리지 않는다. 빈 PNG는 subcommand가 스스로 실패시킨다(snapshotIsBlank).
+#
+# 예전에는 AppKit LibraryWindow를 렌더하는 library-snapshot이었다. 그 창을 지웠으므로 같은 자리를
+# 웹 창이 받는다 — 검사를 줄이지 않고 옮긴 것이다.
 s11() {
-  print -r -- "s11: library-snapshot renders every section in dark+light (installed binary, real GUI)"
+  print -r -- "s11: web-window가 여덟 화면을 모두 그린다 (설치된 바이너리, 진짜 GUI)"
   local bin="/Applications/macrec.app/Contents/MacOS/macrec"
-  [[ -x "$bin" ]] || bin=".build/debug/macrec"
-  if [[ ! -x "$bin" ]]; then skip "s11: no macrec binary (package.sh --install, or swift build)"; return; fi
-  local dir="$SCRATCH/shots" out n
-  out=$("$bin" library-snapshot "$dir" 2>&1)
-  # 18 shots = {dark,light} × {main, daily, live, status, search, month, month-wide, month-small,
-  # summary-web}; the month grid renders at THREE window sizes (a single size hid real breakage),
-  # and the summary-web shot is the W1 WKWebView surface via its async harness. A blank/missing
-  # mode FAILS the subcommand (snapshotIsBlank refuses an empty PNG), so exit-0 + 18 ≡ real.
+  [[ -x "$bin" ]] || bin="./macrec-stage.app/Contents/MacOS/macrec"
+  if [[ ! -x "$bin" ]]; then skip "s11: macrec 바이너리 없음 (install.sh)"; return; fi
+  local dir="$SCRATCH/shots" out n missing=""
+  out=$("$bin" web-window "$dir" 2>&1)
+  # 여덟 화면 = 빈 라이브러리 / 목록+트랜스크립트(회의 머리 포함) / 좁은 창 / 월 그리드 /
+  # 다이제스트 공간안 / 요약 문서 / 보기 옵션 / 상태. 각각이 실제 사용자가 도달하는 화면이고,
+  # 하나라도 비면 그 경로가 죽은 것이다.
+  for f in empty default small month digest summary view status; do
+    [[ -s "$dir/$f.png" ]] || missing="$missing $f"
+  done
   n=$(find "$dir" -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
-  if print -r -- "$out" | grep -q "library-snapshot: 18 shots" && [[ "$n" -eq 18 ]] \
-     && [[ -s "$dir/light/month/library.png" && -s "$dir/light/month-wide/library.png" \
-        && -s "$dir/dark/month-small/library.png" \
-        && -s "$dir/light/summary/library-web.png" && -s "$dir/dark/summary/library-web.png" ]]; then
-    pass "s11: 18 non-blank Library shots (month grid at 3 sizes, summary web surface, both appearances)"
+  if print -r -- "$out" | grep -q "web-window: 8 shots" && [[ "$n" -eq 8 && -z "$missing" ]]; then
+    pass "s11: 비어 있지 않은 여덟 화면 (빈 상태·목록·좁은 창·월·다이제스트·요약·보기·상태)"
   else
-    fail "s11: library-snapshot — $(print -r -- "$out" | tail -2 | tr '\n' ' ') (png count=$n)"
+    fail "s11: web-window — $(print -r -- "$out" | tail -2 | tr '\n' ' ') (png=$n, 없음:$missing)"
   fi
 }
 
@@ -435,11 +437,16 @@ s13() {
   local bin="/Applications/macrec.app/Contents/MacOS/macrec"
   [[ -x "$bin" ]] || bin="./macrec-stage.app/Contents/MacOS/macrec"
   if [[ ! -x "$bin" ]]; then skip "s13: macrec 바이너리 없음"; return; fi
-  local out; out=$("$bin" web-click 2>&1)
-  if print -r -- "$out" | grep -q "모든 컨트롤이 이벤트를 돌려준다"; then
-    pass "s13: 네 컨트롤이 모두 이벤트로 돌아온다"
-  else
+  local out n; out=$("$bin" web-click 2>&1)
+  # 컨트롤 수를 센다. "모든 컨트롤이 이벤트를 돌려준다"만 보면, 프로브가 아무것도 안 눌러도
+  # 그 줄은 나온다 — 화면에서 컨트롤이 사라진 회귀를 통과시킨다.
+  n=$(print -r -- "$out" | grep -c '✓')
+  if print -r -- "$out" | grep -q '✗'; then
     fail "s13: 클릭이 이벤트로 오지 않는다 — $(print -r -- "$out" | grep '✗' | tr '\n' ' ')"
+  elif (( n >= 16 )); then
+    pass "s13: ${n}개 컨트롤이 모두 이벤트로 돌아온다"
+  else
+    fail "s13: 확인된 컨트롤이 ${n}개뿐이다 (16개 이상이어야 한다 — 화면에서 사라진 것이 있다)"
   fi
 }
 

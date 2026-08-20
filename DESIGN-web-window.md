@@ -98,12 +98,23 @@ AppKit 쪽에 새 기능을 넣지 않는다. 거기 손이 가는 만큼 지울
 
 다음에 또 나오면 땜질하지 말고 문서 본문을 자기 컨테이너로 감싼다.
 
-## 7. 남은 결정
+## 7. AppKit 창은 지웠다
+
+메뉴의 "Library…"가 이 창을 연다. LibraryWindow / MonthView / MonoSegmented / LibraryCalendarView와
+`library-snapshot` 서브커맨드, 그 창만 보던 셀프테스트가 함께 갔다. 살아남은 순수 결정과 스캔은
+`Sources/Library/LibraryScan.swift`에 있다 — 스캔의 신원은 창이 아니라 함수다.
+
+지우면서 새 창에 빠져 있던 것들이 드러났다. 나란히 두는 동안에는 옛 창이 대신 해 주고 있어서
+아무도 눈치채지 못한 것들이다: 문서 전환, 보기 옵션 화면, 상태 줄의 행동 버튼, 요약의 체크박스,
+라이브 자막 미러, 목록이 바뀔 때 선택 다시 붙이기. **유예는 공짜가 아니었다.**
+
+`TodayWindow`(트레이의 "Status…")는 아직 남아 있다. 이 창의 상태 화면과 같은 것을 두 곳에서
+그리고 있으므로, 다음에 정리한다.
+
+## 8. 남은 결정
 
 - 라이트 모드를 만들 것인가. Console은 어두운 쪽이 전제라 지금은 다크 단일이다.
-- AppKit 창을 언제 지울지. 지운다는 것은 정해졌고, 시점만 남았다 — 며칠 써 보고 판단한다.
-  지울 때는 LibraryWindow / MonthView / LibraryCalendar / HealthRowView(창 쪽) / TodayWindow와
-  그 셀프테스트가 함께 간다. scanReal은 새 창이 쓰므로 남기고 옮긴다.
+- 상태 화면의 문구가 영어다. 창 전체가 한국어인데 그 화면만 영어라 이질적이다.
 
 ---
 
