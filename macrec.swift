@@ -1393,7 +1393,7 @@ public enum App {
         // build would raise an authorization prompt per read) and a throwaway defaults suite (the overlay
         // persisted its opacity and subtitle mode into the user's settings).
         if let a = args.first, ["selftest", "settings-snapshot", "icon-snapshot", "caption-snapshot",
-                                "today-snapshot", "web-window", "web-click"].contains(a) {
+                                "web-window", "web-click"].contains(a) {
             Keychain.disabled = true
             Pref.useEphemeralStoreForTest()
         }
@@ -1419,7 +1419,6 @@ public enum App {
         if args.first == "web-click" { runWebClickSubcommand(args) }
         if args.first == "sweep" { runSweepSubcommand(args) }
         if args.first == "settings-snapshot" { runSettingsSnapshotSubcommand(args) }
-        if args.first == "today-snapshot" { runTodaySnapshotSubcommand(args) }
         if args.first == "caption-snapshot" { runCaptionSnapshotSubcommand(args) }
         if args.first == "icon-snapshot" { runIconSnapshotSubcommand(args) }
 

@@ -122,31 +122,28 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     mix.capturedSilenceToday = true // dropped-metric: a "Recorded silence earlier" row must also open the log
     mix.tapFallbackToday = true     // #181: the fallback row must open the log too
     mix.notificationsDenied = true  // #33: a "Notifications off" row must render a Settings… deep-link
-    let tw = TodayWindow.shared
-    tw.loadFixtureForTest(todayHealth(mix))
-    let issues = tw.layoutIssues() + tw.layoutIssuesAtMinSize()
-    check("today: window renders rows cleanly at default and min size, maps actions to buttons",
-          issues.isEmpty
-              && tw.actionButtonTitleForTest(rowTitle: "System audio is silent") == "Test…"
-              && tw.actionButtonTitleForTest(rowTitle: "Calendar") == "Grant…"
-              && tw.actionButtonTitleForTest(rowTitle: "Summary FAILED") == "Retry"
-              && tw.actionButtonTitleForTest(rowTitle: "Recorder was down earlier") == "Open log"   // not a dead affordance
-              && tw.actionButtonTitleForTest(rowTitle: "Recorded silence earlier") == "Open log"    // dropped-metric row
-              && tw.actionButtonTitleForTest(rowTitle: "Notifications") == "Settings…"              // #33 deep-link
-              && tw.actionButtonTitleForTest(rowTitle: "Microphone") == nil)   // granted → no button
-    // The stretch regression (user: "가로로만 겁내 길어"): a single-line detail label's intrinsic width
-    // (priority > 500) made the onscreen window GROW to the longest sentence (~950 pt). The headless
-    // guard pins the cause: the mix fixture's outage detail — the longest line — must actually WRAP
-    // (≥ 2 line heights ≈ 26 pt) at the 480 pt content width, instead of laying out as one line (~14 pt).
-    check("today: the longest detail wraps at the set width instead of stretching the window",
-          tw.detailHeightForTest(containing: "No recording for") >= 26)
+    // 행동 → 버튼. 예전에는 AppKit 창에 물어봤지만, 이제 글자와 주소를 같이 내는 순수 함수가
+    // 그 답의 주인이다(healthActionChip) — 화면에 뜨는 버튼과 눌렀을 때 가는 곳이 갈릴 수 없다.
+    func buttonTitle(_ rows: [HealthRow], _ title: String) -> String? {
+        rows.first { $0.title == title }.flatMap { healthActionChip($0.action)?.title }
+    }
+    let mixRows = todayHealth(mix)
+    check("today: every row maps to the button it deserves, and a healthy row has none",
+          buttonTitle(mixRows, "System audio is silent") == "Test…"
+              && buttonTitle(mixRows, "Calendar") == "Grant…"
+              && buttonTitle(mixRows, "Summary FAILED") == "Retry"
+              && buttonTitle(mixRows, "Recorder was down earlier") == "Open log"   // not a dead affordance
+              && buttonTitle(mixRows, "Recorded silence earlier") == "Open log"    // dropped-metric row
+              && buttonTitle(mixRows, "Notifications") == "Settings…"              // #33 deep-link
+              && buttonTitle(mixRows, "Microphone") == nil                         // granted → no button
+              // 그리고 그 버튼이 실제로 화면에 그려지고 주소를 갖는다 — 창을 띄우지 않고 확인한다.
+              && WebChrome.statusHTML(mixRows, hero: healthHero(mixRows)).contains("macrec-act:test"))
     // #33: the row shows ONLY on definitive denial (not undetermined), is a warn, and never background-alerts.
     check("today: notifications-off is a warn row, only when denied, and never a background alert",
           todayHealth({ var i = ok; i.notificationsDenied = true; return i }()).contains {
               $0.title == "Notifications" && $0.level == .warn && $0.suppressBackgroundAlert
           }
               && !todayHealth(ok).contains { $0.title == "Notifications" })   // default (not denied) → no row
-    for i in issues { elog("selftest: \(i)") }
 
     // #32: a closed window still warns — BAD conditions become notifications, DEBOUNCED (bad on two
     // consecutive samples) so a one-tick transient (an engine restart on schedule/calendar resume) never

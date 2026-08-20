@@ -52,6 +52,16 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         reload()
     }
 
+    /// 창을 특정 화면으로 연다 — 트레이의 "Status…"가 오는 길.
+    func show(section: String) {
+        state.section = railSections.contains(section) ? section : "library"
+        show()
+    }
+
+    /// 상태 화면이 지금 떠 있는가. 백그라운드 알림은 이때 조용해야 한다 — 사용자가 이미 그 줄을
+    /// 보고 있는데 같은 것을 알림으로 한 번 더 미는 것은 두 번 말하는 것이다.
+    var statusIsShowing: Bool { isVisible && state.section == "status" }
+
     func closeWindow() { window?.performClose(nil) }
 
     /// 파일 하나를 지목해 연다 — 트레이의 "요약 준비됨" 줄이 앱 안으로 들어오는 길.

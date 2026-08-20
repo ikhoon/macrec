@@ -428,7 +428,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 if self?.paused == false { self?.statusLine.title = "● Recording · mic + system audio" }
                 self?.pushFlushOutcomeIfNeeded(msg)
                 WebWindow.shared.noteLibraryChanged()        // a new file just landed — refresh the open library
-                TodayWindow.shared.noteChanged()             // the Today counts changed
+                WebWindow.shared.noteLibraryChanged()        // 상태의 오늘 숫자도 같이 바뀐다
             }
         }
         engine = eng
@@ -474,20 +474,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     @objc private func openLibrary() { WebWindow.shared.show() }
 
     @objc private func openToday() {
-        let t = TodayWindow.shared
-        t.sampleInputs = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
-        t.onGrant = { [weak self] in self?.grantPermissions() }
-        t.onOpenSettings = { [weak self] _ in self?.openSettings() }
-        t.onRetrySummary = { [weak self] in self?.flushNow() }
-        t.onTestCapture = { [weak self] in self?.runCaptureTest() }
-        t.onShowLog = { [weak self] in self?.showLog() }
-        t.onOpenNotificationSettings = {
-            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") { NSWorkspace.shared.open(u) }
-        }
-        t.onWillRefresh = { [weak self] in self?.refreshToolCacheAsync() }
-        refreshToolCacheAsync()   // warm the cache before the first render
-        refreshNotifAuth()        // and the notification-auth verdict (#33)
-        t.show()
+        // 상태 화면은 웹 창의 것이다. 예전에는 같은 줄들을 AppKit 창이 한 벌 더 그렸고, 두 화면이
+        // 같은 것을 말하면 한쪽만 고쳐지는 날이 온다.
+        refreshToolCacheAsync()   // 첫 렌더 전에 캐시를 데운다
+        refreshNotifAuth()        // 알림 권한 판정(#33)도
+        WebWindow.shared.show(section: "status")
     }
 
     /// The definitive muted-tap check: play a tone and see whether the RUNNING recorder's system
@@ -496,7 +487,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func runCaptureTest() {
         guard engine?.running == true else {   // nothing is recording → the test can't observe capture
             todayCaptureTest = .untested
-            TodayWindow.shared.noteChanged()
+            WebWindow.shared.noteLibraryChanged()
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -514,7 +505,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             let verdict: CaptureTest = peak > 0.02 ? .captured : .silent
             DispatchQueue.main.async {
                 self?.todayCaptureTest = verdict
-                TodayWindow.shared.noteChanged()
+                WebWindow.shared.noteLibraryChanged()
             }
         }
     }
@@ -529,7 +520,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 guard let self, self.notifDenied != denied else { return }
                 self.notifDenied = denied
                 elog("notify: authorization \(denied ? "denied — alerts won't reach the user" : "allowed")")
-                TodayWindow.shared.noteChanged()
+                WebWindow.shared.noteLibraryChanged()
             }
         }
     }
@@ -540,7 +531,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     /// transient boot states; an open window is already showing them, so don't double-signal.
     private func checkHealthAlerts() {
         refreshNotifAuth()   // keep the "notifications off" verdict fresh even while the window is closed
-        guard Date().timeIntervalSince(launchedAt) > 90, !TodayWindow.shared.isVisible else { return }
+        guard Date().timeIntervalSince(launchedAt) > 90, !WebWindow.shared.statusIsShowing else { return }
         // Keep whisper/runner resolution warm so "not found" can alert too — but on a 5-min window, not
         // the interactive 30s one: a resolved tool almost never un-resolves mid-run, so re-spawning two
         // login shells every tick forever is wasted background churn (review finding).
@@ -627,7 +618,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             DispatchQueue.main.async {
                 self.toolCache = ((w, r), Date())
                 self.toolCacheRefreshing = false
-                TodayWindow.shared.noteChanged()
+                WebWindow.shared.noteLibraryChanged()
             }
         }
     }

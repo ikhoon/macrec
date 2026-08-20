@@ -195,38 +195,6 @@ raw block: -::~:~:: pasted calendar art must stay verbatim ::~:~::-
 """
 }
 
-/// today-snapshot <dir> — render the Today dashboard over FIXTURE health rows (a mix of ok/warn/bad
-/// so the PNG shows every level and every action button). No live app read.
-@MainActor
-func runTodaySnapshotSubcommand(_ args: [String]) -> Never {
-    let dir = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/macrec-today-shots")
-    NSApplication.shared.setActivationPolicy(.accessory)
-    var i = HealthInputs()
-    i.audioGranted = true; i.micGranted = true; i.calendarGranted = false   // one warn
-    i.recording = true; i.captureTest = .silent            // one bad (confirmed muted tap)
-    i.micLevel = 0.4; i.sysLevel = 0
-    i.modelReady = true; i.modelName = "large-v3"; i.whisperResolved = true
-    i.runnerResolved = true; i.runnerName = "claude"
-    i.summary = .failed("2026-07-19-1400.md", i.now, reason: "Not logged in")   // one bad + Retry
-    i.transcriptsToday = 3; i.summariesToday = 2
-    i.digestEnabled = true; i.digestTime = "20:00"
-    i.notificationsDenied = true   // #33: exercise the "Notifications off" warn row + its Settings… button
-    i.capturedSilenceToday = true  // dropped-metric: exercise the "Recorded silence earlier" warn row
-    i.tapFallbackToday = true      // #181: exercise the "System-audio capture fell back" warn row
-    TodayWindow.shared.loadFixtureForTest(todayHealth(i))
-    // BOTH appearances; a missing mode FAILS rather than passing on partial output.
-    var files: [URL] = []
-    for (mode, name) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
-        NSApp.appearance = NSAppearance(named: name)
-        let shots = TodayWindow.shared.snapshot(to: dir.appendingPathComponent(mode))
-        if shots.isEmpty { print("today-snapshot: FAILED (\(mode) shot missing)"); exit(1) }
-        files += shots
-    }
-    for f in files { print(f.path) }
-    print(files.isEmpty ? "today-snapshot: FAILED (nothing rendered)" : "today-snapshot: \(files.count) shot → \(dir.path)")
-    exit(files.isEmpty ? 1 : 0)
-}
-
 /// caption-snapshot — render the live overlay at several opacities over a checkerboard.
 /// The one thing to LOOK for: the background fades, the captions never do.
 @MainActor
