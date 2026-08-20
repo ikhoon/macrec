@@ -390,6 +390,8 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
         + WebChrome.transcriptDocHTML(title: "project kickoff", day: "2026-03-02",
                                       text: SnapshotFixture.md, startSeconds: 14 * 3600,
                                       elapsed: true, showSilence: true, seekable: true)
+        // 재생 막대까지 — 오디오가 있는 회의가 실제로 어떻게 보이는지가 이 화면의 절반이다.
+        + WebChrome.playerHTML(duration: 3600, at: 742, playing: true)
     let sidecar = """
     {"date":"2026-03-02",
      "decisions":[{"text":"증분 1을 먼저 배포하고, 다듬기는 그다음으로 미룬다.","meeting":"프로젝트 킥오프"},
@@ -551,6 +553,13 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     let probe6 = ClickProbe()
     probe6.run(html: actPage, targets: [("내보내기", ".dact .chip"), ("삭제 묻기", ".dact .chip:last-child"),
                                         ("문서 전환", ".docseg a:last-child")])
+    // 재생 막대. 시작만 있고 멈추지 못하던 자리라, 버튼 셋과 트랙이 실제로 이벤트를 만드는지 본다.
+    let playPage = WebChrome.libraryPage(days: days, selectedKey: key,
+                                         body: WebChrome.playerHTML(duration: 3600, at: 742, playing: true),
+                                         today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
+    let probe9 = ClickProbe()
+    probe9.run(html: playPage, targets: [("재생/일시정지", ".pbtn.big"), ("15초 뒤로", ".player .pbtn"),
+                                         ("트랙 짚기", ".ptrack .pt:nth-child(51)")])
     let probe7 = ClickProbe()
     probe7.run(html: askPage, targets: [("지웁니다", ".chip.danger"), ("그만두기", ".dact.warn .chip:last-child")])
     // 보기 화면. 옵션 표가 그린 세그먼트가 실제로 저장 이벤트를 만드는지 — 표만 늘리고 화면을
@@ -561,7 +570,7 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     let probe8 = ClickProbe()
     probe8.run(html: viewPage, targets: [("보기 옵션", ".orow .seg a:not(.on)"),
                                          ("레일 → 보기", ".nav[href=\"macrec-go:view\"]")])
-    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7, probe8].contains { $0.failed } ? 1 : 0)
+    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7, probe8, probe9].contains { $0.failed } ? 1 : 0)
 }
 
 /// 오프스크린 웹뷰 + 델리게이트. 창을 띄우지 않고도 네비게이션 정책까지 실제로 탄다.

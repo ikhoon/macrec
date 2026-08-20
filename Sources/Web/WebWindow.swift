@@ -230,6 +230,10 @@ extension WebWindow {
                 }
                 return
             }
+            if case .play(let what) = e {
+                playControl(what)
+                return
+            }
             if case .checkbox(let line) = e {
                 toggleCheckbox(line: line)
                 return
@@ -300,6 +304,9 @@ extension WebWindow {
                                stampElapsed: opt("webStampStyle") == "elapsed",
                                showSilence: opt("webShowSilence") == "on",
                                digestView: opt("webDigestView"))
+                // 오디오가 있는 회의만 재생 막대를 갖는다. 없는 회의에 막대를 그리면 눌러도 아무
+                // 일 없는 버튼 셋이 생긴다.
+                + playerBarHTML(for: e)
         }
         // 월 모드면 그리드를 만들어 넘긴다. 그리드는 필터 이전의 전체를 본다 — 달력이 그날의
         // 존재 자체를 보여주는 화면이라, 검색어에 걸린 것만 남기면 빈 달처럼 읽힌다.
@@ -405,16 +412,70 @@ extension WebWindow {
     /// 페이지를 다시 싣지 않는다 — 0.5초마다 통째로 다시 실으면 스크롤이 튀고 재생이 끊긴다.
     /// 켜진 줄만 JS로 옮기는데, 그 스크립트는 페이지가 아니라 호스트가 넣는다(CSP는 그대로 둔다).
     func seek(to seconds: Double) {
-        guard let url = playableURL() else { return }
-        if player?.url != url {
-            player = try? AVAudioPlayer(contentsOf: url)
-            player?.prepareToPlay()
-        }
-        guard let p = player else { return }
+        guard let url = playableURL(), let p = loadPlayer(url) else { return }
         p.currentTime = min(seconds, max(p.duration - 0.05, 0))
         p.play()
         startPlayhead()
         markPlayhead(p.currentTime)
+        refreshPlayerBar()
+    }
+
+    /// 지금 고른 회의의 재생 막대. 오디오가 없으면 빈 문자열이다.
+    ///
+    /// 길이를 알려면 플레이어를 열어야 한다 — 로컬 파일의 헤더만 읽으므로 목록을 그릴 때마다
+    /// 여는 비용은 없고, 어차피 재생하려면 열어야 하는 그 객체다.
+    private func playerBarHTML(for e: LibraryEntry) -> String {
+        guard let url = e.audioURL, loadPlayer(url) != nil, let p = player else { return "" }
+        return WebChrome.playerHTML(duration: p.duration, at: p.currentTime, playing: p.isPlaying)
+    }
+
+    /// 이 파일의 플레이어. 이미 이 파일이면 그대로 — 다시 열면 재생 위치가 0으로 돌아간다.
+    @discardableResult
+    private func loadPlayer(_ url: URL) -> AVAudioPlayer? {
+        if player?.url != url {
+            player = try? AVAudioPlayer(contentsOf: url)
+            player?.prepareToPlay()
+        }
+        return player
+    }
+
+    /// 재생 막대의 버튼. 자리 이동(±15초)은 스탬프와 같은 길로 흘려보낸다.
+    private func playControl(_ what: String) {
+        guard let url = playableURL(), let p = loadPlayer(url) else { return }
+        switch what {
+        case "toggle":
+            if p.isPlaying { p.pause(); playTimer?.invalidate(); playTimer = nil }
+            else { p.play(); startPlayhead() }
+            // 버튼 모양은 상태를 따라야 한다. 통째로 다시 그리면 스크롤이 맨 위로 튀므로 막대만
+            // 갈아 끼운다.
+            refreshPlayerBar()
+        case "back": seek(to: max(0, p.currentTime - 15))
+        case "fwd": seek(to: min(p.duration - 0.05, p.currentTime + 15))
+        default: break
+        }
+    }
+
+    /// 막대만 다시 그린다. 페이지를 다시 실으면 읽던 자리를 잃는다.
+    private func refreshPlayerBar() {
+        guard let p = player else { return }
+        let html = WebChrome.playerHTML(duration: p.duration, at: p.currentTime, playing: p.isPlaying)
+        web?.evaluateJavaScript("""
+        (function(h){ var b=document.querySelector('.player');
+          if(b){ var d=document.createElement('div'); d.innerHTML=h;
+                 if(d.firstElementChild) b.replaceWith(d.firstElementChild); } })(\(Self.jsString(html)))
+        """, completionHandler: nil)
+    }
+
+    /// 흐르는 동안의 위치. 0.5초마다 채움 폭과 숫자만 바꾼다 — 막대를 통째로 갈면 누르고 있던
+    /// 링크가 매번 사라진다.
+    private func markPosition(_ seconds: Double) {
+        guard let p = player, p.duration > 0 else { return }
+        let pct = max(0, min(100, seconds / p.duration * 100))
+        web?.evaluateJavaScript("""
+        (function(w,t){ var f=document.querySelector('.pfill'), n=document.querySelector('.pnow');
+          if(f) f.style.width=w+'%'; if(n) n.textContent=t; })(\(String(format: "%.2f", pct)),
+          \(Self.jsString(libraryClock(seconds))))
+        """, completionHandler: nil)
     }
 
     func stopPlayback() {
@@ -433,8 +494,9 @@ extension WebWindow {
         playTimer?.invalidate()
         let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self, let p = player else { return }
-            guard p.isPlaying else { playTimer?.invalidate(); playTimer = nil; return }
+            guard p.isPlaying else { playTimer?.invalidate(); playTimer = nil; refreshPlayerBar(); return }
             markPlayhead(p.currentTime)
+            markPosition(p.currentTime)
         }
         RunLoop.main.add(t, forMode: .common)
         playTimer = t

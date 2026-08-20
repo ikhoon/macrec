@@ -282,6 +282,37 @@ extension WebChrome {
     }
 }
 
+// MARK: - 재생 막대
+
+extension WebChrome {
+    /// 오디오가 있는 회의의 재생 막대. 문서 아래에 붙어 스크롤해도 따라온다.
+    ///
+    /// 전에는 스탬프를 눌러 재생을 *시작*할 수만 있었다. 멈출 방법이 없어서, 한 시간짜리 녹음이
+    /// 다른 줄을 고를 때까지 계속 흘렀다 — 시작만 있고 끝이 없는 컨트롤이었다.
+    ///
+    /// 트랙은 100개의 얇은 링크다. 페이지에 스크립트를 못 넣으므로(CSP `default-src 'none'`)
+    /// 클릭 좌표를 계산할 수 없다. 대신 자리마다 자기 초를 아는 링크를 깔면, 스크립트 없이도
+    /// 1% 정밀도로 어디든 짚을 수 있다. 위치 표시는 창이 `evaluateJavaScript`로 갱신한다.
+    static func playerHTML(duration: Double, at seconds: Double, playing: Bool) -> String {
+        guard duration > 0 else { return "" }
+        let steps = 100
+        let track = (0 ..< steps).map { i in
+            "<a class=\"pt\" href=\"\(macrecSeekScheme):\(Int(duration * Double(i) / Double(steps)))\"></a>"
+        }.joined()
+        let pct = max(0, min(100, seconds / duration * 100))
+        return """
+        <div class="player">
+          <a class="pbtn" href="macrec-play:back" title="15초 뒤로" aria-label="15초 뒤로">\(icon.back15)</a>
+          <a class="pbtn big" href="macrec-play:toggle" aria-label="\(playing ? "일시정지" : "재생")"
+             title="\(playing ? "일시정지" : "재생")">\(playing ? icon.pause : icon.play)</a>
+          <a class="pbtn" href="macrec-play:fwd" title="15초 앞으로" aria-label="15초 앞으로">\(icon.fwd15)</a>
+          <div class="ptrack"><span class="pfill" style="width:\(String(format: "%.2f", pct))%"></span>\(track)</div>
+          <span class="ptime"><b class="pnow">\(esc(libraryClock(seconds)))</b> / \(esc(libraryClock(duration)))</span>
+        </div>
+        """
+    }
+}
+
 // MARK: - 트랜스크립트의 머리
 
 /// 트랜스크립트 머리에 파이프라인이 써 둔 사실들.

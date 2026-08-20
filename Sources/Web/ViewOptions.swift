@@ -128,6 +128,7 @@ enum WebEvent: Equatable {
     case doc(tab: String)              // 이 회의의 어느 문서를 볼지 (요약/트랜스크립트)
     case act(id: String)               // 상태 줄이 내놓은 행동 (권한 허용, 캡처 시험, 로그 열기…)
     case checkbox(line: Int)           // 문서의 할 일 체크박스 (원본 파일의 줄 번호)
+    case play(String)                  // 재생 막대의 버튼 (toggle / back / fwd)
 }
 
 /// URL → 이벤트. 표에 없는 것은 nil이므로, 페이지가 보낼 수 있는 것만 앱에 도달한다.
@@ -162,6 +163,10 @@ func webEvent(_ url: URL) -> WebEvent? {
     // 체크박스는 렌더러가 직접 만든 주소다(WebDetail). 창이 이걸 안 받으면 요약의 할 일 목록이
     // 눌러도 아무 일 없는 장식이 된다 — 실제로 그런 상태로 있었다.
     case "macrec-check": return macrecCheckLine(url).map { .checkbox(line: $0) }
+    // 재생 막대. 자리 이동은 macrec-seek이 이미 하므로 여기 없다 — 같은 일을 두 주소로
+    // 나누면 둘 중 하나만 고쳐지는 날이 온다.
+    case "macrec-play":
+        return ["toggle", "back", "fwd"].contains(String(body)) ? .play(String(body)) : nil
     // 삭제는 두 주소로 나뉜다. 하나는 확인을 띄우고, 하나는 확인을 거친 뒤에만 나온다.
     // 한 주소로 합치면 "정말?"을 건너뛴 삭제가 언제든 가능해진다.
     case "macrec-delete-ask": return body.isEmpty ? nil : .confirmDelete(rowKey: String(body))

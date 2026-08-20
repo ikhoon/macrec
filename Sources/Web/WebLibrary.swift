@@ -67,8 +67,8 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
         n.docTab = tab
     case .export:
         return (n, false)
-    case .set, .seek, .live, .act, .checkbox:
-        return (n, false)   // 옵션 저장·탐색·토글·상태 행동·체크박스는 부르는 쪽이 처리한다
+    case .set, .seek, .live, .act, .checkbox, .play:
+        return (n, false)   // 옵션 저장·탐색·재생·상태 행동·체크박스는 부르는 쪽이 처리한다
     }
     return (n, n != s)
 }

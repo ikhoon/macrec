@@ -136,6 +136,24 @@ enum WebChrome {
     .say .tr{grid-column:3;color:var(--tm);font-size:12px;margin-top:2px}
     .blank{display:flex;height:100%;align-items:center;justify-content:center;color:var(--dim);font-size:13px}
 
+    /* ---- 재생 막대 ---- */
+    /* 문서 아래에 붙어 스크롤을 따라온다. 재생을 시작만 하고 멈추지 못하던 자리다. */
+    .player{position:sticky;bottom:-60px;margin:34px -34px -60px;padding:13px 34px 15px;
+            display:flex;align-items:center;gap:14px;background:#101013;border-top:1px solid var(--line)}
+    .pbtn{width:30px;height:30px;flex:none;display:flex;align-items:center;justify-content:center;
+          border-radius:8px;color:var(--tm);cursor:default}
+    .pbtn:hover{background:#1E1E22;color:var(--tx)}
+    .pbtn.big{color:var(--tx)}
+    /* 트랙은 100개의 얇은 링크가 겹쳐 깔린 것 — 스크립트 없이 어디든 짚는다(CSP) */
+    .ptrack{position:relative;flex:1;min-width:0;height:22px;display:flex;align-items:center}
+    .ptrack::before{content:"";position:absolute;left:0;right:0;top:10px;height:3px;border-radius:2px;background:#2C2C33}
+    .pfill{position:absolute;left:0;top:10px;height:3px;border-radius:2px;background:var(--sig)}
+    .pt{position:relative;flex:1;height:100%;cursor:default}
+    .ptrack:hover::before{background:#3A3A44}
+    .ptime{flex:none;font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--dim);
+           font-variant-numeric:tabular-nums}
+    .ptime b{font-weight:inherit;color:var(--tx)}
+
     /* ---- 다이제스트: 테두리로 나누지 않고 여백으로 묶는다 ---- */
     .dg{margin:-34px -34px 0}
     .dband{padding:44px 34px 30px;background:linear-gradient(180deg,#1B1B22 0%,var(--doc) 100%)}
@@ -398,6 +416,10 @@ enum WebChrome {
         static let audio = #"<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5v3M6 5v8M9 6.5v5M12 4.5v9M15 7.5v3"/></svg>"#
         /// 보기 — 슬라이더 둘. 톱니는 "설정 전체"를 뜻해서 macOS 설정 창과 헷갈린다.
         static let gear = #"<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 6h6M12.5 6h2.5M3 12h2.5M9 12h6"/><circle cx="10.75" cy="6" r="1.75"/><circle cx="7.25" cy="12" r="1.75"/></svg>"#
+        static let play = #"<svg width="17" height="17" viewBox="0 0 18 18" fill="currentColor"><path d="M5.5 3.6a.7.7 0 0 1 1.06-.6l7.2 4.4a.7.7 0 0 1 0 1.2l-7.2 4.4a.7.7 0 0 1-1.06-.6V3.6Z"/></svg>"#
+        static let pause = #"<svg width="17" height="17" viewBox="0 0 18 18" fill="currentColor"><rect x="4.6" y="3.4" width="3.2" height="11.2" rx="1"/><rect x="10.2" y="3.4" width="3.2" height="11.2" rx="1"/></svg>"#
+        static let back15 = #"<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5a5.2 5.2 0 1 1-4.9 3.5"/><path d="M6.6 2.2 4 4.6l2.6 2.3"/></svg>"#
+        static let fwd15 = #"<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5a5.2 5.2 0 1 0 4.9 3.5"/><path d="M11.4 2.2 14 4.6l-2.6 2.3"/></svg>"#
         static let cal = #"<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2.5" y="3.5" width="13" height="11" rx="1.8"/><path d="M2.5 7h13M6.5 2.5v2M11.5 2.5v2"/></svg>"#
     }
 }
