@@ -208,6 +208,10 @@ enum WebChrome {
     .dact{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin:0 0 18px}
     /* 문서 전환은 왼쪽 끝, 내보내기·삭제는 오른쪽 끝. 무엇을 보는지와 무엇을 하는지는 다른 일이다 */
     .docseg{margin-right:auto}
+    /* 도는 중에는 누를 것이 아니라 알리는 것이다 — 링크가 아니라 표시다 */
+    .chip.busy{color:var(--tm);border-style:dashed}
+    @media (prefers-reduced-motion:no-preference){ .chip.busy{animation:br 1.6s ease-in-out infinite} }
+    .dstat{font-size:12px;color:var(--warn);align-self:center}
     .dact.warn{justify-content:flex-start;background:#241C1C;border:1px solid #3A2A2A;
                border-radius:9px;padding:11px 13px;margin:0 0 20px}
     .dwarn{font-size:12.5px;color:var(--tm);margin-right:auto}

@@ -900,6 +900,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func wireMainWindowHealth() {
         WebWindow.shared.healthSample = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
         WebWindow.shared.scanForWindow = { scanRealLibrary() }
+        // 요약 명령을 실제로 돌리는 쪽. 창은 언제 돌릴지만 알고, 프로세스는 앱이 띄운다.
+        WebWindow.shared.runSummaryCommand = { cmd, done in runPostProcessCommand(cmd, completion: done) }
         WebWindow.shared.wireLibrary()
         // 라이브 세션은 macOS 26 전용이라 창이 그 타입을 알지 않는다. 못 켜는 OS에서는 두 값이
         // nil로 남고, 화면은 "켜기" 버튼 대신 아무것도 그리지 않는다.

@@ -75,7 +75,7 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
         n.docTab = tab
     case .export:
         return (n, false)
-    case .set, .seek, .live, .act, .checkbox, .play:
+    case .set, .seek, .live, .act, .checkbox, .play, .rerun:
         return (n, false)   // 옵션 저장·탐색·재생·상태 행동·체크박스는 부르는 쪽이 처리한다
     }
     // 삭제 확인은 고른 줄의 문서 머리에서만 보인다. 선택이 사라지면 그 화면도 사라지므로, 확인은

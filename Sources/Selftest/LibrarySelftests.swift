@@ -737,6 +737,35 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   .map(\.lastPathComponent) == ["2026-03-02.md", "2026-03-02.json"])
         try? FileManager.default.removeItem(at: root)
     }
+    // 요약 다시 — 요약이 실패한 회의를 되살리는 유일한 길이다. 상태 화면의 Retry는 파이프라인
+    // 전체를 다시 미는 것이라 옛 파일 하나를 다시 요약하지 못한다. 새 창에 이 길이 없었다.
+    check("요약 슬롯: 눌러서 요약이 나올 때만 버튼이 있고, 도는 중에는 버튼이 아니라 표시다",
+          // 실패했으면 다시 시도할 버튼 + 이유
+          WebChrome.docActions(rowKey: "k", canExport: true, pendingDelete: false,
+                               summary: librarySummarySlot(kind: .transcript, hasInvocation: true,
+                                                           writesSummaryFile: true, hasSummary: false,
+                                                           phase: .failed("exit 1")))
+              .contains("macrec-rerun:k")
+              // 도는 중에는 링크가 아니다 — 두 번 누르면 같은 파일에 두 프로세스가 붙는다.
+              && !WebChrome.docActions(rowKey: "k", canExport: true, pendingDelete: false,
+                                       summary: librarySummarySlot(kind: .transcript, hasInvocation: true,
+                                                                   writesSummaryFile: true, hasSummary: true,
+                                                                   phase: .running))
+              .contains("macrec-rerun:")
+              // 돌릴 수 없는 설정이면 버튼이 아예 없다 — 눌러도 아무 일 없는 버튼을 그리지 않는다.
+              && !WebChrome.docActions(rowKey: "k", canExport: true, pendingDelete: false,
+                                       summary: librarySummarySlot(kind: .transcript, hasInvocation: false,
+                                                                   writesSummaryFile: true, hasSummary: false,
+                                                                   phase: .idle))
+              .contains("macrec-rerun:")
+              // 다이제스트 행에는 요약할 것이 없다.
+              && !WebChrome.docActions(rowKey: "k", canExport: false, pendingDelete: false,
+                                       summary: librarySummarySlot(kind: .digest, hasInvocation: true,
+                                                                   writesSummaryFile: true, hasSummary: false,
+                                                                   phase: .idle))
+              .contains("macrec-rerun:")
+              && webEvent(URL(string: "macrec-rerun:2026-03-02~1")!) == .rerun(rowKey: "2026-03-02~1")
+              && webEvent(URL(string: "macrec-rerun:")!) == nil)
     check("웹 창: 위쪽 띠를 누르면 창이 끌린다 (드래그 깊이 \(Int(dragDepth))pt)", dragDepth >= 44)
     // 언어 — 번역 빠진 문구는 영어로 새어 나온다. 사람 눈으로는 못 잡는다: 영어 화면에서는 원래
     // 영어고, 한국어 화면에서는 한 줄만 영어라 눈에 안 띈다. 그래서 모든 화면을 각 언어로 그린 뒤

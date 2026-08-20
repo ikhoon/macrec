@@ -91,6 +91,9 @@ let uiText: [String: [String: String]] = [
     "Meeting": ["ko": "회의", "ja": "会議"],
     "Open meeting link": ["ko": "회의 링크 열기", "ja": "会議リンクを開く"],
     "Export": ["ko": "내보내기", "ja": "書き出し"],
+    "Summarize": ["ko": "요약하기", "ja": "要約する"],
+    "Re-run summary": ["ko": "요약 다시", "ja": "要約をやり直す"],
+    "Summarizing…": ["ko": "요약 중…", "ja": "要約中…"],
     "Delete…": ["ko": "삭제…", "ja": "削除…"],
     "This sends the recording and its files to the Trash. It cannot be undone.":
         ["ko": "이 녹음과 딸린 파일을 휴지통으로 보냅니다. 되돌릴 수 없습니다.",

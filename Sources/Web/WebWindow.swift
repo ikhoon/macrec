@@ -40,6 +40,10 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     private var builtEntry: LibraryEntry?
     /// 본문 검색용 소문자 캐시. 파일이 바뀌면(수정 시각) 그 파일만 다시 읽는다.
     private var bodyCache: [URL: (stamp: Date, text: String)] = [:]
+    /// 요약을 다시 돌린 회의가 어디까지 왔는지. 성공하면 지운다 — 상태는 결과 파일이 말한다.
+    private var rerunPhase: [URL: LibraryRerunPhase] = [:]
+    /// 요약 명령을 실제로 돌리는 쪽. 앱이 넣어준다 — 창이 프로세스를 띄우는 법을 알 이유가 없다.
+    var runSummaryCommand: ((String, @escaping (Int32) -> Void) -> Void)?
     private var player: AVAudioPlayer?
     private var playTimer: Timer?
 
@@ -276,6 +280,10 @@ extension WebWindow {
                 }
                 return
             }
+            if case .rerun(let key) = e {
+                rerunSummary(rowKey: key)
+                return
+            }
             if case .play(let what) = e {
                 playControl(what)
                 return
@@ -347,7 +355,8 @@ extension WebWindow {
             let doc = currentDoc(for: e)
             body = WebChrome.docActions(rowKey: key, canExport: libraryExportEnabled(e.kind),
                                         pendingDelete: state.pendingDelete == key,
-                                        tabs: doc.tabs, currentTab: doc.current)
+                                        tabs: doc.tabs, currentTab: doc.current,
+                                        summary: summarySlot(for: e))
                 + documentHTML(for: e, tab: doc.current,
                                stampElapsed: opt("webStampStyle") == "elapsed",
                                showSilence: opt("webShowSilence") == "on",
@@ -388,6 +397,53 @@ extension WebWindow {
     /// 이 회의가 가진 문서와 지금 열려 있는 문서. 그리는 쪽과 누르는 쪽이 같은 답을 본다.
     private func currentDoc(for e: LibraryEntry) -> (tabs: [ViewChoice], current: String) {
         docTabState(hasSummary: e.summaryURL != nil, chosen: state.docTab, preferred: opt("webDocOpen"))
+    }
+
+    /// 이 회의의 요약 슬롯. 무엇이 보일지는 순수 함수가 정한다 — 눌러도 요약이 안 나올 상황에서는
+    /// 버튼 자체가 없다. 그리기 직전에 다시 판단한다: 설정이 바뀌었을 수도 있고, 엔진이 같은 파일을
+    /// 이미 돌리고 있을 수도 있다.
+    private func summarySlot(for e: LibraryEntry) -> LibrarySummarySlot {
+        let mode = effectivePostProcessMode(
+            rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
+            shellCmd: Pref.postProcessCommand)
+        let engineBusy = SummaryStatus.shared.isRunning(path: e.url.path)
+        let phase: LibraryRerunPhase = engineBusy ? .running : (rerunPhase[e.url] ?? .idle)
+        return librarySummarySlot(kind: e.kind,
+                                  hasInvocation: postProcessInvocationFromPrefs(transcriptPath: e.url.path) != nil,
+                                  writesSummaryFile: postProcessWritesSummaryFile(mode),
+                                  hasSummary: e.summaryURL != nil, phase: phase)
+    }
+
+    /// 요약을 (다시) 돌린다. 누를 수 있는 상태인지는 그릴 때와 같은 함수가 답한다 — 화면이 낡아
+    /// 옛 주소가 도착해도 여기서 다시 막힌다.
+    private func rerunSummary(rowKey: String) {
+        guard let e = entryByKey(rowKey), summarySlot(for: e).buttonTitle != nil,
+              let cmd = postProcessInvocationFromPrefs(transcriptPath: e.url.path),
+              let run = runSummaryCommand else { return }
+        let target = e.url, file = target.lastPathComponent
+        let out = summaryOutputPath(transcriptPath: target.path,
+                                    outDir: Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT"))
+        rerunPhase[target] = .running
+        SummaryStatus.shared.started(file)      // 트레이 줄도 자동 실행과 똑같이 이 실행을 비춘다
+        SummaryStatus.shared.beginRun(path: target.path)
+        reload()
+        run(cmd) { [weak self] status in
+            DispatchQueue.main.async { self?.rerunFinished(target: target, file: file, out: out, status: status) }
+        }
+    }
+
+    private func rerunFinished(target: URL, file: String, out: String, status: Int32) {
+        SummaryStatus.shared.endRun(path: target.path)
+        if status == 0 {
+            rerunPhase[target] = nil            // 결과는 파일이 말한다 — 상태를 들고 있을 이유가 없다
+            SummaryStatus.shared.finished(file, at: Date(), output: out)
+        } else {
+            let why = reapFailedPostProcess(outPath: out) ?? "exit \(status)"
+            rerunPhase[target] = .failed(why)
+            SummaryStatus.shared.failed(file, at: Date(), reason: why)
+            elog("web: re-run summary exited \(status) for \(file) — \(why)")
+        }
+        reload()
     }
 
     /// 오디오 길이. 시작점을 조이는 데 쓴다(transcriptAudioStartSeconds) — 재생 막대가 어차피

@@ -514,7 +514,8 @@ extension WebChrome {
     /// 문서 위의 행동 줄. 삭제는 확인을 기다리는 동안에만 "지웁니다"가 존재한다 — 확인을 거치지
     /// 않은 삭제 버튼은 화면에 아예 없으므로, 실수로 누를 버튼 자체가 없다.
     static func docActions(rowKey: String, canExport: Bool, pendingDelete: Bool,
-                           tabs: [ViewChoice] = [], currentTab: String = "") -> String
+                           tabs: [ViewChoice] = [], currentTab: String = "",
+                           summary: LibrarySummarySlot? = nil) -> String
     {
         if pendingDelete {
             return """
@@ -528,10 +529,28 @@ extension WebChrome {
         let export = canExport
             ? "<a class=\"chip\" href=\"macrec-export:\(esc(rowKey))\">\(t("Export"))</a>" : ""
         return """
-        <div class="dact">\(docSwitch(tabs: tabs, current: currentTab))\(export)
+        <div class="dact">\(docSwitch(tabs: tabs, current: currentTab))\(summarySlot(summary, rowKey: rowKey))\(export)
           <a class="chip" href="macrec-delete-ask:\(esc(rowKey))">\(t("Delete…"))</a>
         </div>
         """
+    }
+
+    /// 요약을 (다시) 만드는 자리. 무엇이 보일지는 순수 함수가 정한다(librarySummarySlot) — 눌러도
+    /// 요약이 안 나올 상황에서는 버튼 자체가 없다.
+    ///
+    /// 요약이 실패한 회의를 되살릴 길이 새 창에 없었다. 상태 화면의 Retry는 파이프라인 전체를
+    /// 다시 미는 것이라 옛 파일 하나를 다시 요약하지 못한다.
+    private static func summarySlot(_ slot: LibrarySummarySlot?, rowKey: String) -> String {
+        guard let slot else { return "" }
+        var out = ""
+        if slot.spinning { out += "<span class=\"chip busy\">\(t("Summarizing…"))</span>" }
+        if let title = slot.buttonTitle {
+            out += "<a class=\"chip\" href=\"macrec-rerun:\(esc(rowKey))\">\(t(title))</a>"
+        }
+        if let status = slot.status, !slot.spinning {
+            out += "<span class=\"dstat\">\(esc(status))</span>"
+        }
+        return out
     }
 
     /// 요약과 트랜스크립트를 오가는 세그먼트. 하나뿐이면 그리지 않는다 — 고를 것이 없는데

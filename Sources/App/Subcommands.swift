@@ -430,7 +430,11 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     let sumPage = WebChrome.libraryPage(days: days, selectedKey: sumKey,
                                         body: WebChrome.docActions(rowKey: sumKey, canExport: true,
                                                                    pendingDelete: false,
-                                                                   tabs: docTabs, currentTab: "summary")
+                                                                   tabs: docTabs, currentTab: "summary",
+                                                                   summary: librarySummarySlot(
+                                                                       kind: .transcript, hasInvocation: true,
+                                                                       writesSummaryFile: true, hasSummary: true,
+                                                                       phase: .failed("runner exited 1")))
                                             + WebDetail.renderBody(SnapshotFixture.summaryMD,
                                                                    baseURL: URL(fileURLWithPath: "/tmp/s.md")),
                                         today: "2026-03-02", yesterday: "2026-03-01",
@@ -624,6 +628,16 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     let probe6 = ClickProbe()
     probe6.run(html: actPage, targets: [("내보내기", ".dact .chip"), ("삭제 묻기", ".dact .chip:last-child"),
                                         ("문서 전환", ".docseg a:last-child")])
+    // 요약 다시 — 요약이 실패한 회의를 되살리는 유일한 길이다.
+    let rerunPage = WebChrome.libraryPage(
+        days: days, selectedKey: key,
+        body: WebChrome.docActions(rowKey: key, canExport: true, pendingDelete: false,
+                                   summary: librarySummarySlot(kind: .transcript, hasInvocation: true,
+                                                               writesSummaryFile: true, hasSummary: false,
+                                                               phase: .failed("exit 1"))) + "<p>x</p>",
+        today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
+    let probe11 = ClickProbe()
+    probe11.run(html: rerunPage, targets: [("요약 다시", "a[href^=\"macrec-rerun:\"]")])
     // 재생 막대. 시작만 있고 멈추지 못하던 자리라, 버튼 셋과 트랙이 실제로 이벤트를 만드는지 본다.
     let playPage = WebChrome.libraryPage(days: days, selectedKey: key,
                                          body: WebChrome.playerHTML(duration: 3600, at: 742, playing: true),
@@ -647,7 +661,7 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     let probe8 = ClickProbe()
     probe8.run(html: viewPage, targets: [("보기 옵션", ".orow .seg a:not(.on)"),
                                          ("레일 → 보기", ".nav[href=\"macrec-go:view\"]")])
-    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7, probe8, probe9, probe10]
+    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7, probe8, probe9, probe10, probe11]
         .contains { $0.failed } ? 1 : 0)
 }
 

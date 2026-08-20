@@ -139,6 +139,7 @@ enum WebEvent: Equatable {
     case act(id: String)               // 상태 줄이 내놓은 행동 (권한 허용, 캡처 시험, 로그 열기…)
     case checkbox(line: Int)           // 문서의 할 일 체크박스 (원본 파일의 줄 번호)
     case play(String)                  // 재생 막대의 버튼 (toggle / back / fwd)
+    case rerun(rowKey: String)         // 이 회의를 (다시) 요약한다
 }
 
 /// URL → 이벤트. 표에 없는 것은 nil이므로, 페이지가 보낼 수 있는 것만 앱에 도달한다.
@@ -177,6 +178,7 @@ func webEvent(_ url: URL) -> WebEvent? {
     // 나누면 둘 중 하나만 고쳐지는 날이 온다.
     case "macrec-play":
         return ["toggle", "back", "fwd"].contains(String(body)) ? .play(String(body)) : nil
+    case "macrec-rerun": return body.isEmpty ? nil : .rerun(rowKey: String(body))
     // 삭제는 두 주소로 나뉜다. 하나는 확인을 띄우고, 하나는 확인을 거친 뒤에만 나온다.
     // 한 주소로 합치면 "정말?"을 건너뛴 삭제가 언제든 가능해진다.
     case "macrec-delete-ask": return body.isEmpty ? nil : .confirmDelete(rowKey: String(body))
