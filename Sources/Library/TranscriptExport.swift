@@ -15,14 +15,6 @@ func transcriptLineStamp(_ line: String) -> (clockSeconds: Int, length: Int)? {
     return (h * 3600 + m * 60 + s, 10)
 }
 
-/// The library entry's "HH:MM" start (from the file stem's minute) → seconds since midnight.
-func libraryStartSeconds(_ hhmm: String?) -> Int? {
-    guard let t = hhmm, t.count == 5, Array(t)[2] == ":",
-          let h = Int(t.prefix(2)), let m = Int(t.suffix(2)),
-          h < 24, m < 60 else { return nil }
-    return h * 3600 + m * 60
-}
-
 /// Wall-clock line time → seconds into the recording. Both clocks are time-of-day, so a recording
 /// that crosses midnight reads hugely negative (23:50 start, 00:05 line → -85 500 s) and +24 h
 /// restores the real 900 s. A WRAPPED offset ≥ 12 h is really a clock slightly BEFORE the stem's

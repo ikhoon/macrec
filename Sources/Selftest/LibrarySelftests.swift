@@ -587,9 +587,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && WebDetail.renderBody("[14:01:12] Me: hello").contains("<span class=\"who\">Me</span>")
                   && !WebDetail.renderBody("- just a sentence\n- another plain one").contains("<dl"))
         check("library: every kind but audio has a document to render",
-              libraryRowHasDocument(kind: .transcript)
-                  && libraryRowHasDocument(kind: .digest)
-                  && !libraryRowHasDocument(kind: .audio))   // no document — the plain message pane
+              libraryExportEnabled(.transcript) && !libraryExportEnabled(.audio))
         check("webdetail: caps hold — megabyte docs go plain <pre>, bracket-flood lines skip styling",
               WebDetail.renderBody(String(repeating: "x", count: MarkdownRules.renderCap + 1)).hasPrefix("<pre>")
                   && !WebDetail.inline(String(repeating: "[", count: MarkdownRules.inlineLineCap + 1)).contains("<")
@@ -1083,9 +1081,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && transcriptSeekOffset(lineSeconds: 300, startSeconds: 85800) == 900 // 23:50 file, 00:05 line
               // 08:00 file, 21:00 line: 13 h SAME-DAY is a real offset — the clamp is wrap-only
               // (review counterexample: the old unconditional ≥12 h clamp zeroed this).
-              && transcriptSeekOffset(lineSeconds: 75600, startSeconds: 28800) == 46800
-              && libraryStartSeconds("14:00") == 50400 && libraryStartSeconds(nil) == nil
-              && libraryStartSeconds("1400") == nil && libraryStartSeconds("24:00") == nil)
+              && transcriptSeekOffset(lineSeconds: 75600, startSeconds: 28800) == 46800)
     check("transcript: macrec-seek links round-trip; foreign/negative/garbage parse nil",
           macrecSeekLink(offsetSeconds: 72.4)?.absoluteString == "macrec-seek:72"
               && macrecSeekSeconds(URL(string: "macrec-seek:72")!) == 72
@@ -1094,7 +1090,12 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && macrecSeekSeconds("macrec-seek:-5") == nil
               && macrecSeekSeconds("macrec-seek:abc") == nil
               && macrecSeekSeconds("macrec-seek:inf") == nil
-              && MarkdownRules.resolveLink("macrec-seek:12", baseURL: nil) == nil) // never a normal link
+              && MarkdownRules.resolveLink("macrec-seek:12", baseURL: nil) == nil   // never a normal link
+              // 창도 이 검사기를 쓴다. 여기서 Double()로 다시 파싱했더니 음수와 무한대가 그냥
+              // 통과했다 — 같은 규칙이 두 벌이면 한쪽만 엄격해진다.
+              && webEvent(URL(string: "macrec-seek:72")!) == .seek(seconds: 72)
+              && webEvent(URL(string: "macrec-seek:-5")!) == nil
+              && webEvent(URL(string: "macrec-seek:inf")!) == nil)
     // Stamp → seek rendering, on the surface that ships it: minted only with a start clock, and a
     // stamped line whose text contains "|" above a separator-looking line must STAY a seek line
     // (the table branch once ran first and swallowed it — review counterexample).

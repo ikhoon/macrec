@@ -29,8 +29,9 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
 
     let okRows = todayHealth(ok)
     check("today: a healthy pipeline reports all-ok",
-          okRows.allSatisfy { $0.level == .ok } && overallHealth(okRows).level == .ok
-              && overallHealth(okRows).line.contains("healthy"))
+          okRows.allSatisfy { $0.level == .ok } && healthHero(okRows).level == .ok
+              // 건강하면 머리로 올릴 줄이 없다 — 올릴 줄이 있다는 것은 볼 것이 있다는 뜻이다.
+              && healthHero(okRows).promotedIndex == nil)
 
     // The muted-tap P0 (#132): only the CONFIRMED capture test flags it BAD — never a passive
     // guess. Core Audio tracks ~48 audio processes at all times, so "is anything playing?" can't
@@ -40,7 +41,7 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     let capture = mutedRows.first { $0.group == "Capture" }
     check("today: a confirmed-silent capture test is BAD with a re-test action",
           capture?.level == .bad && capture?.action == .testCapture
-              && overallHealth(mutedRows).level == .bad)
+              && healthHero(mutedRows).level == .bad)
     // Untested (the passive default) and a quiet room are both fine — no cry-wolf.
     check("today: untested capture in a quiet room is not flagged",
           todayHealth(ok).first { $0.group == "Capture" }?.level == .ok
@@ -57,7 +58,7 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
           permRows.first { $0.title == "System Audio Recording" }?.level == .bad
               && permRows.first { $0.title == "System Audio Recording" }?.action == .grantPermissions
               && permRows.first { $0.title == "Calendar" }?.level == .warn
-              && overallHealth(todayHealth(noPerm)).level == .bad)
+              && healthHero(todayHealth(noPerm)).level == .bad)
 
     // Model: downloading is a warning, absent is bad with an Open-Settings action.
     var dl = ok; dl.modelReady = false; dl.modelDownloading = true
@@ -89,10 +90,11 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
               && digestOverdue(now: dateAt(hour: 20, minute: 0), time: "20:00", ranToday: false)
               && !digestOverdue(now: dateAt(hour: 22, minute: 0), time: "25:99", ranToday: false))
 
-    // The overall line always names the worst row, so the tray and the dashboard can't disagree.
+    // 머리로 올라가는 줄은 언제나 제일 나쁜 줄이다 — 트레이와 상태 화면이 서로 다른 말을 하면 안 된다.
     check("today: overall verdict names the worst row",
-          overallHealth(todayHealth(muted)).line.contains("silent")
-              && overallHealth(todayHealth(overdue)).level == .warn)
+          healthHero(todayHealth(muted)).headline.contains("silent")
+              && healthHero(todayHealth(muted)).level == .bad
+              && healthHero(todayHealth(overdue)).level == .warn)
 
     // Output counts read file NAMES only. THE default config: summaries live side-by-side as
     // "-sum" in the SAME tree, so the sampler passes one identical listing for both — a summary

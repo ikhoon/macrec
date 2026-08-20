@@ -197,7 +197,9 @@ func webEvent(_ url: URL) -> WebEvent? {
         guard body == "start" || body == "stop" else { return nil }
         return .live(start: body == "start")
     case macrecSeekScheme:
-        return Double(body).map { .seek(seconds: $0) }
+        // 이미 있는 검사기를 쓴다. 여기서 Double(body)로 다시 파싱했더니 음수와 무한대가 그냥
+        // 통과했다 — 같은 규칙이 두 벌이면 한쪽만 엄격해진다.
+        return macrecSeekSeconds(url).map { .seek(seconds: $0) }
     default: return nil
     }
 }

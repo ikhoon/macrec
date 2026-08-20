@@ -519,13 +519,6 @@ final class WindowDragStrip: NSView {
     }
 }
 
-/// "14:00" → 초. 트랜스크립트 스탬프의 기준점이다.
-func transcriptStartSeconds(_ hhmm: String) -> Int? {
-    let p = hhmm.split(separator: ":")
-    guard p.count == 2, let h = Int(p[0]), let m = Int(p[1]) else { return nil }
-    return h * 3600 + m * 60
-}
-
 // MARK: - 재생
 
 extension WebWindow {

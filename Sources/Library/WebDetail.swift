@@ -445,12 +445,6 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
     }
 }
 
-/// Does this row have a document to read? Everything that does renders web; an audio-only row
-/// has none and gets the plain message pane instead.
-func libraryRowHasDocument(kind: LibraryEntry.Kind) -> Bool {
-    kind != .audio
-}
-
 /// The Library detail's web surface (W1: Summary only).
 final class DetailWebView: WKWebView, WKNavigationDelegate {
     /// seek/checkbox events minted by the renderer, handed back to the hosting window.

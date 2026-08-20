@@ -218,21 +218,6 @@ private func pipelineRunnerRow(_ i: HealthInputs, detail: String) -> HealthRow {
                     level: .bad, action: .openSettings(pane: "Post-processing"))
 }
 
-/// The overall verdict the tray line and the dashboard header share — the WORST row wins, so the
-/// two surfaces can never contradict (enablement and action are one decision).
-func overallHealth(_ rows: [HealthRow]) -> (level: HealthLevel, line: String) {
-    guard let worst = rows.map(\.level).max() else { return (.ok, "No signals yet.") }
-    switch worst {
-    case .ok: return (.ok, "Everything's recording and healthy.")
-    case .warn:
-        let w = rows.first { $0.level == .warn }
-        return (.warn, w.map { "\($0.title): \($0.detail)" } ?? "Something needs attention.")
-    case .bad:
-        let b = rows.first { $0.level == .bad }
-        return (.bad, b.map { "\($0.title): \($0.detail)" } ?? "Something is broken.")
-    }
-}
-
 /// The tray menu's one-line health verdict for the menu-bar user who may never open Today — and, with
 /// notifications off, gets no push either (the menu is the surface they DO see). The worst BAD
 /// condition by name, with a count when several; "" when nothing is broken (the row then hides, so a
