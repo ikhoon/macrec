@@ -777,6 +777,23 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && audioDoc.contains("17:52") && audioDoc.contains(t("(untitled)"))
               // 그 줄에는 내보낼 문서가 없다 — 버튼도 없다.
               && !libraryExportEnabled(.audio))
+    // 검색은 요약 본문도 읽는다. 결정 사항을 찾는 사람은 요약에서 찾는데, 트랜스크립트 본문만
+    // 보고 있었다 — 검색창에는 "제목과 본문에서 찾기"라고 적혀 있다.
+    do {
+        let tx = URL(fileURLWithPath: "/tmp/s-tx.md"), sum = URL(fileURLWithPath: "/tmp/s-sum.md")
+        let e = LibraryEntry(day: "2026-03-02", time: "14:00", title: "회의", kind: .transcript,
+                             url: tx, summaryURL: sum, audioURL: nil)
+        let days = [LibraryDay(day: "2026-03-02", entries: [e])]
+        // 창이 하는 것과 같은 합침: 자기 본문 + 요약 본문이 한 문자열이다.
+        let merged = [tx: "발화만 있는 말\n결재선을 다시 잡기로 했다"]
+        check("검색: 요약에만 있는 말도 걸린다",
+              libraryFiltered(days, filter: "결재선", content: merged).count == 1
+                  // 어느 쪽에도 없으면 안 걸린다 — 합쳤다고 아무거나 걸리면 안 된다.
+                  && libraryFiltered(days, filter: "없는말", content: merged).isEmpty
+                  // 제목으로 걸린 행은 스니펫이 필요 없다(이유가 이미 보인다).
+                  && libraryMetadataMatches(e, filter: "회의")
+                  && !libraryMetadataMatches(e, filter: "결재선"))
+    }
     check("웹 창: 위쪽 띠를 누르면 창이 끌린다 (드래그 깊이 \(Int(dragDepth))pt)", dragDepth >= 44)
     // 언어 — 번역 빠진 문구는 영어로 새어 나온다. 사람 눈으로는 못 잡는다: 영어 화면에서는 원래
     // 영어고, 한국어 화면에서는 한 줄만 영어라 눈에 안 띈다. 그래서 모든 화면을 각 언어로 그린 뒤

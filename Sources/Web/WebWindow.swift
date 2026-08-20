@@ -312,9 +312,17 @@ extension WebWindow {
         var snippets: [URL: String] = [:]
         let q = state.query.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
-            let read = searchBodies(all.flatMap(\.entries).map(\.url), cache: bodyCache)
-            bodies = read.bodies
+            // 트랜스크립트와 요약을 함께 읽는다. 결정 사항을 찾는 사람은 요약에서 찾는데, 전에는
+            // 트랜스크립트 본문만 봐서 요약에만 있는 말이 안 걸렸다 — 검색창은 "제목과 본문에서
+            // 찾기"라고 적혀 있다.
+            let entries = all.flatMap(\.entries)
+            let read = searchBodies(entries.map(\.url) + entries.compactMap(\.summaryURL), cache: bodyCache)
             bodyCache = read.cache
+            for e in entries {
+                let own = read.bodies[e.url] ?? ""
+                let sum = e.summaryURL.flatMap { read.bodies[$0] } ?? ""
+                bodies[e.url] = sum.isEmpty ? own : own + "\n" + sum
+            }
         }
         // 필터는 이미 있는 순수 함수를 쓴다 — 목록을 고르는 규칙을 두 번 선언하면 두 창이 서로
         // 다른 결과를 보여주게 된다.
@@ -330,9 +338,17 @@ extension WebWindow {
         builtAnchor = bound.anchor
         if !q.isEmpty {
             // 스니펫은 본문에만 걸린 행에 붙인다 — 제목이 맞은 행은 이유가 이미 보인다.
+            // 요약에서 걸렸으면 요약에서 뽑는다. 트랜스크립트만 뒤지면 "왜 걸렸는지"를 못 보여준다.
             for e in days.flatMap(\.entries) where !libraryMetadataMatches(e, filter: q) {
-                if let text = try? String(contentsOf: e.url, encoding: .utf8),
-                   let sn = searchSnippet(text, term: q) { snippets[e.url] = sn }
+                let sources = [e.url] + (e.summaryURL.map { [$0] } ?? [])
+                for u in sources {
+                    if let text = try? String(contentsOf: u, encoding: .utf8),
+                       let sn = searchSnippet(text, term: q)
+                    {
+                        snippets[e.url] = sn
+                        break
+                    }
+                }
             }
         }
         let today = Self.dayString(Date())
