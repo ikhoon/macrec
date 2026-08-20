@@ -15,7 +15,10 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
         check("상태 요약: 가장 나쁜 줄을 한 번만 올리고 나머지는 센다",
               healthy.level == .ok && healthy.promotedIndex == nil
                   && hero0.level == .bad && hero0.promotedIndex.map { rows0[$0].level } == .bad
-                  && hero0.detail.contains("더 있음"))
+                  // 나머지 개수를 센다. 창의 언어를 따르므로 문구가 아니라 숫자로 못 박는다 —
+                  // 예전에는 접미사가 한국어로 박혀 있어서 영어 화면에 "· 5건 더 있음"이 떴다.
+                  && hero0.detail.contains(" · 1 ")
+                  && hero0.detail.contains(t("more")))
     }
 
     // A healthy baseline: recording, all granted, model ready, runner idle, digest due later.

@@ -279,13 +279,15 @@ func healthHero(_ rows: [HealthRow]) -> HealthHero {
         $0.element.level != $1.element.level ? $0.element.level < $1.element.level : $0.offset > $1.offset
     }
     guard let worst, worst.element.level != .ok else {
-        return HealthHero(headline: "모두 정상", detail: "\(rows.count)가지 확인함",
+        return HealthHero(headline: t("All good"), detail: "\(rows.count) \(t("checks"))",
                           level: .ok, action: .none, promotedIndex: nil)
     }
     let row = worst.element
     let others = rows.filter { $0.level != .ok }.count - 1
     return HealthHero(headline: row.title,
-                      detail: others > 0 ? "\(row.detail) · \(others)건 더 있음" : row.detail,
+                      // 접미사가 창의 언어를 따른다. 한국어로 박아 두었더니 영어 화면에
+                      // "The engine isn't capturing. · 5건 더 있음"이 떴다.
+                      detail: others > 0 ? "\(row.detail) · \(others) \(t("more"))" : row.detail,
                       level: row.level, action: row.action, promotedIndex: worst.offset)
 }
 

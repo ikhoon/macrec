@@ -474,7 +474,9 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
                                                        today: "2026-03-02", yesterday: "2026-03-01",
                                                        capture: ("Recording · mic 40%", "ok"))),
                                 ("digest", NSSize(width: 1320, height: 900), dhtml),
-                                ("view", NSSize(width: 1320, height: 860), viewPage),
+                                // 좁은 폭으로 찍는다. 본문 폭이 900px로 묶여 있어(.sbody) 넓은 창은
+                                // 같은 내용이 더 여유롭게 앉을 뿐이라, 깨진다면 좁은 쪽에서 깨진다.
+                                ("view", NSSize(width: 820, height: 900), viewPage),
                                 // 한국어로도 한 장. 영어만 렌더하면 번역이 화면에서 어떻게 앉는지를
                                 // (줄바꿈, 폭, 잘림) 영원히 안 보게 된다 — 셀프테스트는 문자열만 본다.
                                 ("korean", NSSize(width: 1320, height: 860), koreanPage),
@@ -497,7 +499,7 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
                                                        body: timeline, today: "2026-03-02",
                                                        yesterday: "2026-03-01",
                                                        capture: ("Recording · mic 40%", "ok"))),
-                                ("status", NSSize(width: 1320, height: 860), statusPage),
+                                ("status", NSSize(width: 820, height: 900), statusPage),
                                 ("summary", NSSize(width: 1320, height: 900), sumPage)]
     {
         pending += 1

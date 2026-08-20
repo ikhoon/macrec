@@ -51,6 +51,9 @@ let uiText: [String: [String: String]] = [
     "Library": ["ko": "라이브러리", "ja": "ライブラリ"],
     "View": ["ko": "보기", "ja": "表示"],
     "Status": ["ko": "상태", "ja": "状態"],
+    "All good": ["ko": "모두 정상", "ja": "すべて正常"],
+    "checks": ["ko": "가지 확인함", "ja": "項目を確認"],
+    "more": ["ko": "건 더 있음", "ja": "件あり"],
 
     // 목록
     "List": ["ko": "목록", "ja": "リスト"],
