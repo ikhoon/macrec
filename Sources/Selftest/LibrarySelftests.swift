@@ -670,6 +670,34 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && WebChrome.transcriptDocHTML(title: "x", day: "2026-03-02", text: "# 스탬프 없음",
                                              startSeconds: 0, elapsed: true, showSilence: true,
                                              seekable: false).isEmpty)
+    // 본문 검색 캐시 — 검색어가 살아 있는 동안 화면을 다시 그릴 때마다 라이브러리를 통째로 다시
+    // 읽고 있었다(195개 6MB). 안 바뀐 파일은 캐시에서 나오고, 바뀐 파일만 다시 읽는다.
+    do {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("macrec-body-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let a = root.appendingPathComponent("a.md"), b = root.appendingPathComponent("b.md")
+        try? "ALPHA one".write(to: a, atomically: true, encoding: .utf8)
+        try? "BETA two".write(to: b, atomically: true, encoding: .utf8)
+        let first = searchBodies([a, b], cache: [:])
+        // 캐시를 실제로 쓰는지는 "수정 시각은 그대로인데 캐시 텍스트만 다른 것"을 넣어 본다.
+        // 그 텍스트가 나오면 파일을 안 읽었다는 뜻이다 — 디스크에는 그 문자열이 없다.
+        let marker = [a: (stamp: first.cache[a]?.stamp ?? .distantPast, text: "cached marker")]
+        let served = searchBodies([a], cache: marker)
+        // 파일이 바뀌면 다시 읽는다. 수정 시각을 확실히 벌려 초 단위 반올림에 걸리지 않게 한다.
+        try? "GAMMA three".write(to: a, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 10_000)],
+                                               ofItemAtPath: a.path)
+        let changed = searchBodies([a], cache: first.cache)
+        check("검색 캐시: 안 바뀐 파일은 안 읽고, 바뀐 파일은 다시 읽고, 목록에서 빠진 파일은 캐시에서 사라진다",
+              first.bodies[a] == "alpha one" && first.bodies[b] == "beta two"   // 소문자로 접어 둔다
+                  && served.bodies[a] == "cached marker"                        // 디스크를 안 읽었다
+                  && changed.bodies[a] == "gamma three"                         // 수정 시각이 달라 다시 읽었다
+                  && changed.cache[b] == nil && changed.cache.count == 1        // 목록에 없는 것은 안 들고 있는다
+                  // 읽을 수 없는 파일은 조용히 빠진다 — 스캔이 잡은 파일이 그 사이 지워질 수 있다.
+                  && searchBodies([root.appendingPathComponent("gone.md")], cache: [:]).bodies.isEmpty)
+        try? FileManager.default.removeItem(at: root)
+    }
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"

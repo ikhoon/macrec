@@ -36,6 +36,10 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     /// 이 둘의 차이로 안다.
     private var builtKey: String?
     private var builtAnchor: LibraryAnchor?
+    /// 마지막으로 그린 줄 자체. 재생·내보내기·삭제가 이 값을 본다 — 라이브러리를 다시 훑지 않는다.
+    private var builtEntry: LibraryEntry?
+    /// 본문 검색용 소문자 캐시. 파일이 바뀌면(수정 시각) 그 파일만 다시 읽는다.
+    private var bodyCache: [URL: (stamp: Date, text: String)] = [:]
     private var player: AVAudioPlayer?
     private var playTimer: Timer?
 
@@ -258,10 +262,9 @@ extension WebWindow {
         var snippets: [URL: String] = [:]
         let q = state.query.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
-            for e in all.flatMap(\.entries) {
-                guard let text = try? String(contentsOf: e.url, encoding: .utf8) else { continue }
-                bodies[e.url] = text.lowercased()
-            }
+            let read = searchBodies(all.flatMap(\.entries).map(\.url), cache: bodyCache)
+            bodies = read.bodies
+            bodyCache = read.cache
         }
         // 필터는 이미 있는 순수 함수를 쓴다 — 목록을 고르는 규칙을 두 번 선언하면 두 창이 서로
         // 다른 결과를 보여주게 된다.
@@ -293,7 +296,9 @@ extension WebWindow {
                                       lines: WebChrome.liveLinesHTML(liveLines))
         } else if state.section == "view" {
             body = WebChrome.viewOptionsHTML { Pref.d.string(forKey: $0) }
-        } else if let e = libraryEntry(at: state.selectedKey, in: days), let key = state.selectedKey {
+        }
+        builtEntry = libraryEntry(at: state.selectedKey, in: days)
+        if state.section == "library", let e = builtEntry, let key = state.selectedKey {
             // 문서가 둘이면 세그먼트로 오간다. 어느 쪽을 그릴지와 어느 쪽에 불이 들어올지가 같은
             // 한 값에서 나온다 — 갈라지면 "요약이 켜져 있는데 트랜스크립트가 보이는" 창이 된다.
             let doc = currentDoc(for: e)
@@ -517,23 +522,13 @@ extension WebWindow {
     }
 
     /// 지금 고른 줄. 재생은 이 줄의 오디오를 쓴다.
-    private func selectedEntry() -> LibraryEntry? {
-        guard let key = state.selectedKey, let sep = key.lastIndex(of: "~"),
-              let i = Int(key[key.index(after: sep)...]) else { return nil }
-        let day = String(key[key.startIndex..<sep])
-        let q = state.query.trimmingCharacters(in: .whitespaces)
-        var bodies: [URL: String] = [:]
-        if !q.isEmpty {
-            for e in scanForWindow().flatMap(\.entries) {
-                if let t = try? String(contentsOf: e.url, encoding: .utf8) { bodies[e.url] = t.lowercased() }
-            }
-        }
-        // 자리 번호는 화면에 보이는 목록 기준이다. 필터를 무시하고 세면 다른 줄의 오디오를 튼다.
-        let days = libraryFiltered(scanForWindow(), filter: q,
-                                   onlyKind: state.digestOnly ? .digest : nil, content: bodies)
-        guard let d = days.first(where: { $0.day == day }), i < d.entries.count else { return nil }
-        return d.entries[i]
-    }
+    /// 지금 그려져 있는 줄. 마지막으로 화면을 만들 때 이미 푼 값을 그대로 쓴다.
+    ///
+    /// 전에는 여기서 라이브러리를 다시 훑고, 검색어가 있으면 모든 본문을 다시 읽었다. 실제
+    /// 라이브러리는 195개 6MB이므로, 검색 중에 재생 막대의 ±15초를 한 번 누를 때마다 6MB를
+    /// 디스크에서 다시 읽고 소문자로 바꾸고 있었다. 화면을 만든 그 순간의 답이 이미 정답이고,
+    /// 그 답이 낡는 사건은 "다음에 화면을 만드는 것" 하나뿐이다 — 그때 다시 푼다.
+    private func selectedEntry() -> LibraryEntry? { builtEntry }
 }
 
 // MARK: - 내보내기 / 삭제

@@ -49,3 +49,37 @@ func scanRealLibrary() -> [LibraryDay] {
                        audioDir: roots.audio.isEmpty ? nil : URL(fileURLWithPath: roots.audio),
                        limitDays: 3650)
 }
+
+// MARK: - 본문 검색이 읽는 것
+
+/// 검색이 볼 소문자 본문과, 다음에 쓸 캐시.
+///
+/// 검색어가 살아 있는 동안에는 화면을 다시 그릴 때마다(줄 클릭, 문서 전환, 옵션 변경) 이 함수가
+/// 불린다. 실제 라이브러리는 195개 6MB라, 매번 통째로 읽으면 검색 중의 모든 클릭이 6MB 읽기 +
+/// 소문자 변환을 끌고 다닌다.
+///
+/// 캐시가 낡는 사건은 "그 파일이 바뀌었다" 하나이고, 그건 수정 시각이 말해 준다 — 지어낸 무효화
+/// 규칙이 아니라 파일 시스템이 이미 갖고 있는 사실이다. 목록에서 사라진 파일은 캐시에서도 사라진다.
+func searchBodies(_ urls: [URL], cache: [URL: (stamp: Date, text: String)])
+    -> (bodies: [URL: String], cache: [URL: (stamp: Date, text: String)])
+{
+    var bodies: [URL: String] = [:]
+    var fresh: [URL: (stamp: Date, text: String)] = [:]
+    for url in urls {
+        // FileManager로 묻는다. `URL.resourceValues`는 값을 URL 객체에 캐시해 두므로, 같은 URL을
+        // 들고 있는 동안 파일이 바뀌면 옛 시각이 돌아온다 — 캐시를 지키려고 쓴 값이 캐시 때문에
+        // 낡는다. 셀프테스트가 실제로 이걸 잡았다.
+        let stamp = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate]
+            as? Date ?? .distantPast
+        if let hit = cache[url], hit.stamp == stamp {
+            bodies[url] = hit.text
+            fresh[url] = hit
+            continue
+        }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+        let lower = text.lowercased()
+        bodies[url] = lower
+        fresh[url] = (stamp, lower)
+    }
+    return (bodies, fresh)
+}
