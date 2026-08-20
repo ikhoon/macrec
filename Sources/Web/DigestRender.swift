@@ -689,7 +689,7 @@ extension WebChrome {
             "<div class=\"wk\">" + week.map { day -> String in
                 guard let day else { return "<div class=\"cell out\"></div>" }
                 let entries = entriesByDay[day] ?? []
-                let (chips, overflow) = monthCellChips(entries, max: 3)
+                let (chips, overflow) = monthCellChips(entries, max: monthCellChipLimit)
                 // 칩은 라벨만. 종류를 색으로 나누면 이 창이 다른 곳에서 쓰지 않는 신호를 하나 더
                 // 들이게 되고, 색점이 좁은 칸에서 라벨을 9pt씩 잘라먹는다.
                 let items = chips.enumerated().map { i, e in

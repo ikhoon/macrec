@@ -848,6 +848,18 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   // 회의가 하나도 없는 날에도 타임라인이 빈 껍데기로 남지 않는다.
                   && WebChrome.digestTimelineHTML(DigestModel()).contains(t("No meetings recorded.")))
     }
+    // 달력 칸: 칩 수와 칸 높이가 같은 곳에서 나온다. 78px에 칩 셋을 넣었더니 "+N"이 잘렸고,
+    // 넘쳤다는 표시가 잘리면 넘쳤다는 사실 자체가 안 보인다 — 실제 라이브러리를 렌더해서 잡았다.
+    check("달력 칸: 높이가 칩 수를 따라간다 (넘침 표시가 잘리지 않는다)",
+          WebChrome.monthCellMinHeight >= 16 + WebChrome.monthCellChipLimit * 17 + 15
+              && WebChrome.css.contains("min-height:\(WebChrome.monthCellMinHeight)px")
+              // 그리는 쪽도 같은 수를 쓴다 — 칩 넷을 그려 놓고 셋만큼 높이를 잡으면 도로 잘린다.
+              && monthCellChips(Array(repeating: LibraryEntry(day: "2026-03-02", time: "10:00",
+                                                              title: "t", kind: .transcript,
+                                                              url: URL(fileURLWithPath: "/tmp/x.md"),
+                                                              summaryURL: nil, audioURL: nil),
+                                      count: WebChrome.monthCellChipLimit + 2),
+                                max: WebChrome.monthCellChipLimit).chips.count == WebChrome.monthCellChipLimit)
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"

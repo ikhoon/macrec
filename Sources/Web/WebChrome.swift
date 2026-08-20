@@ -220,7 +220,8 @@ enum WebChrome {
     .wdays{display:grid;grid-template-columns:repeat(7,1fr);padding-bottom:7px}
     .wdays b{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.1em;color:#8E8E99;text-align:center}
     .grid{display:flex;flex-direction:column;flex:1}
-    .wk{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid #232327;min-height:78px;flex:1}
+        .wk{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid #232327;
+        min-height:\(monthCellMinHeight)px;flex:1}
     .cell{padding:6px 5px 8px;min-width:0;overflow:hidden}
     .dn{display:block;font:11.5px ui-monospace,Menlo,monospace;color:var(--dim);
         font-variant-numeric:tabular-nums;margin-bottom:4px}
@@ -495,6 +496,13 @@ extension WebChrome {
     }
 
     /// The whole window for a Library selection. `body` is already-rendered document HTML.
+    /// 달력 한 칸이 보여줄 칩 수. 이 수와 칸 높이는 같은 곳에서 나와야 한다 — 78px에 칩 셋을
+    /// 넣었더니 "+N" 넘침 표시가 잘렸고, 넘쳤다는 표시가 잘리면 넘쳤다는 사실 자체가 안 보인다.
+    /// 가장 나쁜 종류의 잘림이다.
+    static let monthCellChipLimit = 3
+    /// 날짜 한 줄 + 칩 n줄 + 넘침 한 줄 + 위아래 여백.
+    static var monthCellMinHeight: Int { 16 + monthCellChipLimit * 17 + 15 + 14 }
+
     /// 목록 밀도 = 한 줄의 위아래 여백. 값은 표에 있고 코드에는 해석하는 길 하나뿐이다.
     static let listDensityPadding = ["roomy": "14px", "normal": "9px", "tight": "5px"]
 
