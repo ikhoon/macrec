@@ -380,7 +380,7 @@ extension WebWindow {
     {
         let url = shownDocURL(for: e, tab: tab)
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return "<div class=\"blank\">파일을 읽지 못했습니다.</div>"
+            return "<div class=\"blank\">\(t("Could not read the file."))</div>"
         }
         if e.kind == .digest, digestView != "text",
            let side = try? String(contentsOfFile: structuredSidecarPath(digestPath: e.url.path), encoding: .utf8),
@@ -391,7 +391,7 @@ extension WebWindow {
         // 요약은 마크다운 그대로. 스탬프 채점(scoreHTML)은 트랜스크립트의 모양이지 요약의 모양이
         // 아니다.
         if url != e.url { return WebDetail.renderBody(text, baseURL: url) }
-        let doc = WebChrome.transcriptDocHTML(title: e.title ?? "(제목 없음)", day: e.day, text: text,
+        let doc = WebChrome.transcriptDocHTML(title: e.title ?? t("(untitled)"), day: e.day, text: text,
                                               startSeconds: e.time.flatMap(transcriptStartSeconds) ?? 0,
                                               elapsed: stampElapsed, showSilence: showSilence,
                                               seekable: e.audioURL != nil)
@@ -575,7 +575,7 @@ extension WebWindow {
             // 조용히 빈 파일을 쓰는 것이 제일 나쁘다.
             if let issue = transcriptExportIssue(text, format: fmt) {
                 let a = NSAlert()
-                a.messageText = "내보내지 못했습니다"
+                a.messageText = t("Export failed")
                 a.informativeText = issue
                 a.runModal()
                 return

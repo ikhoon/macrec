@@ -35,17 +35,13 @@ nonisolated(unsafe) var uiTextMisses: Set<String> = []
 /// 표를 아예 안 탄다.
 func t(_ en: String) -> String {
     let lang = UILang.current
+    if let s = uiText[en]?[lang] { return s }
+    // 영어는 키 자체가 원문이므로 표에 줄이 없어도 정상이다. 다만 영어만 다르게 써야 하는 자리가
+    // 있어서(숫자 옆 단위 — "5 items / Meetings"는 겹쳐 읽힌다) 영어도 표를 먼저 본다.
     if lang == UILang.fallback { return en }
-    guard let row = uiText[en] else {
-        // 한 번만 남긴다. 화면을 그릴 때마다 같은 줄이 로그를 채우면 진짜 문제가 묻힌다.
-        if uiTextMisses.insert(en).inserted { elog("ui: no \(lang) translation for \"\(en)\"") }
-        return en
-    }
-    guard let s = row[lang] else {
-        if uiTextMisses.insert(en).inserted { elog("ui: no \(lang) translation for \"\(en)\"") }
-        return en
-    }
-    return s
+    // 한 번만 남긴다. 화면을 그릴 때마다 같은 줄이 로그를 채우면 진짜 문제가 묻힌다.
+    if uiTextMisses.insert(en).inserted { elog("ui: no \(lang) translation for \"\(en)\"") }
+    return en
 }
 
 /// 표 한 줄 = 화면에 나오는 말 하나. 새 문구를 넣는 일은 여기 한 줄을 넣는 일이다.
@@ -100,13 +96,11 @@ let uiText: [String: [String: String]] = [
     "Me": ["ko": "나", "ja": "自分"],
     "Them": ["ko": "상대", "ja": "相手"],
 
-    // 단위
-    "h": ["ko": "시간", "ja": "時間"],
-    "min": ["ko": "분", "ja": "分"],
-    "s": ["ko": "초", "ja": "秒"],
+    // 큰 숫자 옆에 붙는 단위. 영어는 비운다 — 바로 아래 라벨이 이미 "Meetings"라서 "5 items /
+    // Meetings"는 같은 말을 두 번 읽는 것이 된다. 한국어·일본어의 수 분류사는 그렇지 않다.
     "": ["ko": "", "ja": ""],
-    "people": ["ko": "명", "ja": "人"],
-    "items": ["ko": "건", "ja": "件"],
+    "people": ["en": "", "ko": "명", "ja": "人"],
+    "items": ["en": "", "ko": "건", "ja": "件"],
 
     // 다이제스트
     "Digest": ["ko": "다이제스트", "ja": "ダイジェスト"],
@@ -169,5 +163,97 @@ let uiText: [String: [String: String]] = [
         ["ko": "요약이 있는 회의를 어느 문서로 열지. 요약이 없으면 언제나 트랜스크립트다.",
          "ja": "要約がある会議をどの文書で開くか。要約がなければ常に文字起こし。"],
     "Summary": ["ko": "요약", "ja": "要約"],
+    // 언어 이름은 그 언어 자신의 이름이라 어느 언어로 봐도 같다. 표에 그대로 두는 것은 낭비가
+    // 아니라 "번역이 빠진 게 아니라 원래 같은 것"이라는 선언이다 — 누락 검사가 그 둘을 구별 못 한다.
+    "English": ["ko": "English", "ja": "English"],
+    "한국어": ["ko": "한국어", "ja": "한국어"],
+    "日本語": ["ko": "日本語", "ja": "日本語"],
+    "Today": ["ko": "오늘", "ja": "今日"],
+    "Yesterday": ["ko": "어제", "ja": "昨日"],
     "Transcript": ["ko": "트랜스크립트", "ja": "文字起こし"],
 ]
+
+// MARK: - 말이 문법을 타는 것들
+
+// 표에 못 넣는 것들이다. "3시간 12분"은 단어 셋을 이어 붙인 것이지 문장 하나가 아니고, 언어마다
+// 순서와 띄어쓰기가 다르다. 그래서 표가 아니라 함수로 짠다 — 한 곳에 모아 두면 언어를 하나 더
+// 늘릴 때 빠뜨릴 자리가 여기뿐이다.
+
+/// 3h 12m / 17m / 40s. 0은 "—" — 잰 적이 없다는 뜻이지 0초가 아니다.
+func uiSpan(_ seconds: Int) -> String {
+    guard seconds > 0 else { return "—" }
+    let h = seconds / 3600, m = (seconds % 3600) / 60
+    switch UILang.current {
+    case "ko":
+        if h > 0 { return m > 0 ? "\(h)시간 \(m)분" : "\(h)시간" }
+        return m > 0 ? "\(m)분" : "\(seconds)초"
+    case "ja":
+        if h > 0 { return m > 0 ? "\(h)時間\(m)分" : "\(h)時間" }
+        return m > 0 ? "\(m)分" : "\(seconds)秒"
+    default:
+        if h > 0 { return m > 0 ? "\(h)h \(m)m" : "\(h)h" }
+        return m > 0 ? "\(m)m" : "\(seconds)s"
+    }
+}
+
+/// 큰 숫자 옆에 붙는 단위 한 글자.
+func uiSpanUnit(_ seconds: Int) -> String {
+    let hours = seconds >= 3600
+    switch UILang.current {
+    case "ko": return hours ? "시간" : "분"
+    case "ja": return hours ? "時間" : "分"
+    default: return hours ? "h" : "min"
+    }
+}
+
+/// 하루 띠의 눈금 — 9 / 9시 / 9時.
+func uiHourTick(_ hour: Int) -> String {
+    switch UILang.current {
+    case "ko": return "\(hour)시"
+    case "ja": return "\(hour)時"
+    default: return "\(hour)"
+    }
+}
+
+/// 목록의 날짜 머리 — Today · Mar 2 / 오늘 · 3월 2일 / 今日 · 3月2日.
+/// `today`/`yesterday`가 비어 있으면 그냥 날짜다(다이제스트 제목처럼 오늘 여부가 뜻 없는 자리).
+func uiDayHeadline(_ day: String, today: String = "", yesterday: String = "") -> String {
+    let p = day.split(separator: "-")
+    guard p.count == 3, let mo = Int(p[1]), let d = Int(p[2]) else { return day }
+    let lang = UILang.current
+    let md: String
+    switch lang {
+    case "ko": md = "\(mo)월 \(d)일"
+    case "ja": md = "\(mo)月\(d)日"
+    default: md = "\(uiMonthNames[mo - 1]) \(d)"
+    }
+    if !today.isEmpty, day == today { return "\(t("Today")) · \(md)" }
+    if !yesterday.isEmpty, day == yesterday { return "\(t("Yesterday")) · \(md)" }
+    return md
+}
+
+/// 달력 머리 — March 2026 / 2026년 3월 / 2026年3月.
+func uiMonthTitle(_ month: String) -> String {
+    let p = month.split(separator: "-")
+    guard p.count == 2, let y = Int(p[0]), let m = Int(p[1]), (1 ... 12).contains(m) else { return month }
+    switch UILang.current {
+    case "ko": return "\(y)년 \(m)월"
+    case "ja": return "\(y)年\(m)月"
+    default: return "\(uiMonthNames[m - 1]) \(y)"
+    }
+}
+
+/// 달력의 요일 머리. Calendar에 물으면 기계의 로케일을 읽어 창의 언어와 어긋난다.
+func uiWeekdayNames(firstWeekday: Int) -> [String] {
+    let base: [String]
+    switch UILang.current {
+    case "ko": base = ["일", "월", "화", "수", "목", "금", "토"]
+    case "ja": base = ["日", "月", "火", "水", "木", "金", "土"]
+    default: base = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    }
+    let shift = max(0, min(6, firstWeekday - 1))
+    return Array(base[shift...] + base[..<shift])
+}
+
+private let uiMonthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]

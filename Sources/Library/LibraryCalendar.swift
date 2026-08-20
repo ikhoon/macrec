@@ -28,9 +28,9 @@ func monthShift(_ month: String, by: Int, calendar: Calendar = .current) -> Stri
 
 /// Weekday header letters starting at the calendar's firstWeekday (e.g. S M T W T F S). Pure.
 func weekdayHeaders(calendar: Calendar = .current) -> [String] {
-    let syms = calendar.veryShortWeekdaySymbols
-    let start = calendar.firstWeekday - 1
-    return (0 ..< 7).map { syms[(start + $0) % syms.count] }
+    // 이름은 창의 언어를 따른다. Calendar에 물으면 기계의 로케일을 읽어, 창은 영어인데 요일만
+    // 한국어인 달력이 나온다. 주 시작 요일은 사용자 설정 그대로 쓴다.
+    uiWeekdayNames(firstWeekday: calendar.firstWeekday)
 }
 
 /// The grid's working calendar: always GREGORIAN — the library's "yyyy-MM-dd" stems are Gregorian

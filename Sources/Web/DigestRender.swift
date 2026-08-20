@@ -51,14 +51,8 @@ func parseDigestSidecar(_ json: String) -> DigestModel? {
 
 // MARK: 값 → 사람이 읽는 것
 
-/// 3시간 12분 / 17분 / 40초. 0은 "—" — 잰 적이 없다는 뜻이지 0초가 아니다.
-func humanSpan(_ seconds: Int) -> String {
-    guard seconds > 0 else { return "—" }
-    let h = seconds / 3600, m = (seconds % 3600) / 60
-    if h > 0 { return m > 0 ? "\(h)시간 \(m)분" : "\(h)시간" }
-    if m > 0 { return "\(m)분" }
-    return "\(seconds)초"
-}
+/// 3h 12m / 17m / 40s. 말이 문법을 타므로 표가 아니라 함수다(UIText.swift).
+func humanSpan(_ seconds: Int) -> String { uiSpan(seconds) }
 
 /// 회의 시작 기준 경과: +1:12, 1시간을 넘으면 +1:02:30.
 func elapsedStamp(_ seconds: Int) -> String {
@@ -137,34 +131,34 @@ extension WebChrome {
         return """
         <div class="dg">
           <div class="dband">
-            <div class="eyebrow">다이제스트</div>
+            <div class="eyebrow">\(t("Digest"))</div>
             <div class="ddate">\(esc(dayHeadline(m.date)))</div>
             <div class="figs">
-              \(fig("\(m.meetings.count)", "건", "회의"))
-              \(fig(spanNumber(m.recordedSeconds), spanUnit(m.recordedSeconds), "녹음"))
-              \(fig("\(m.decisions.count)", "", "결정"))
-              \(fig("\(done)", "/\(m.tasks.count)", "할 일"))
+              \(fig("\(m.meetings.count)", t("items"), t("Meetings")))
+              \(fig(spanNumber(m.recordedSeconds), spanUnit(m.recordedSeconds), t("Recorded")))
+              \(fig("\(m.decisions.count)", "", t("Decisions")))
+              \(fig("\(done)", "/\(m.tasks.count)", t("To do")))
             </div>
             \(dayStripHTML(m.meetings))
           </div>
           <div class="dbody">
             <section>
-              <div class="dlab">결정 \(m.decisions.count)</div>
-              \(m.decisions.isEmpty ? "<p class=\"none\">기록된 결정이 없습니다.</p>" : m.decisions.map {
+              <div class="dlab">\(t("Decisions")) \(m.decisions.count)</div>
+              \(m.decisions.isEmpty ? "<p class=\"none\">\(t("No decisions recorded."))</p>" : m.decisions.map {
                   "<div class=\"dec\"><p>" + esc($0.text) + "</p>"
                       + ($0.meeting.isEmpty ? "" : "<div class=\"from\">" + esc($0.meeting) + "</div>")
                       + "</div>"
               }.joined())
             </section>
             <section>
-              <div class="dlab">할 일 \(done)/\(m.tasks.count)</div>
-              \(m.tasks.isEmpty ? "<p class=\"none\">없습니다.</p>" : m.tasks.map {
+              <div class="dlab">\(t("To do")) \(done)/\(m.tasks.count)</div>
+              \(m.tasks.isEmpty ? "<p class=\"none\">\(t("None."))</p>" : m.tasks.map {
                   "<div class=\"task\(($0.done) ? " done" : "")\"><span class=\"bx\"></span>"
                       + "<span class=\"tt\">" + esc($0.text) + "</span>"
                       + ($0.owner.isEmpty ? "" : "<span class=\"own\">" + esc($0.owner) + "</span>")
                       + "</div>"
               }.joined())
-              \(m.speech.isEmpty ? "" : "<div class=\"dlab talklab\">발화</div>\(talk)")
+              \(m.speech.isEmpty ? "" : "<div class=\"dlab talklab\">\(t("Speaking"))</div>\(talk)")
             </section>
           </div>
           \(dayFlowHTML(m))
@@ -191,7 +185,7 @@ extension WebChrome {
         var ticks = ""
         var h = (lo / 3600) * 3600
         while h <= hi {
-            if h >= lo { ticks += "<u style=\"left:\(fmt(x(h)))%\">\(h / 3600)시</u>" }
+            if h >= lo { ticks += "<u style=\"left:\(fmt(x(h)))%\">\(esc(uiHourTick(h / 3600)))</u>" }
             h += 3600
         }
         return "<div class=\"strip\"><span class=\"ln\"></span>\(bars)<div class=\"ticks\">\(ticks)</div></div>"
@@ -205,16 +199,16 @@ extension WebChrome {
         let rows = m.meetings.map { mt -> String in
             let mine = m.decisions.filter { $0.meeting == mt.title }
             let items = mine.isEmpty
-                ? "<p class=\"none\">결정 없음</p>"
+                ? "<p class=\"none\">\(t("No decisions"))</p>"
                 : "<ul>" + mine.map { "<li>" + esc($0.text) + "</li>" }.joined() + "</ul>"
             return "<div class=\"ev\(mine.isEmpty ? " q" : "")\"><div class=\"evh\">"
                 + "<span class=\"t\">\(esc(clockHM(mt.startSeconds)))</span>"
-                + "<span class=\"n\">\(esc(mt.title.isEmpty ? "(제목 없음)" : mt.title))</span>"
+                + "<span class=\"n\">\(esc(mt.title.isEmpty ? t("(untitled)") : mt.title))</span>"
                 + "<span class=\"d\">\(esc(humanSpan(mt.seconds)))</span></div>\(items)</div>"
         }.joined()
         return """
         <details class="flow" open>
-          <summary><span class="dlab">하루의 흐름</span></summary>
+          <summary><span class="dlab">\(t("The day's flow"))</span></summary>
           <div class="vt">\(rows)</div>
         </details>
         """
@@ -236,7 +230,7 @@ extension WebChrome {
 
     static func spanUnit(_ seconds: Int) -> String {
         guard seconds > 0 else { return "" }
-        return seconds >= 3600 ? "시간" : "분"
+        return uiSpanUnit(seconds)
     }
 
     private static func fig(_ v: String, _ unit: String, _ k: String) -> String {
@@ -248,11 +242,7 @@ extension WebChrome {
 
     /// "2026-03-02" → "3월 2일". 오늘/어제는 부르는 이름이 있으므로 이름으로.
     static func dayHeadline(_ day: String, today: String = "", yesterday: String = "") -> String {
-        let p = day.split(separator: "-")
-        let md = p.count == 3 ? "\(Int(p[1]) ?? 0)월 \(Int(p[2]) ?? 0)일" : day
-        if !today.isEmpty, day == today { return "오늘 · \(md)" }
-        if !yesterday.isEmpty, day == yesterday { return "어제 · \(md)" }
-        return md
+        uiDayHeadline(day, today: today, yesterday: yesterday)
     }
 
     /// 악보. 왼쪽 고정폭 열은 시간만의 자리, 말은 읽기 폭에서 멈춘다. 침묵은 빈 줄과 그 길이로.
@@ -302,10 +292,10 @@ extension WebChrome {
         let pct = max(0, min(100, seconds / duration * 100))
         return """
         <div class="player">
-          <a class="pbtn" href="macrec-play:back" title="15초 뒤로" aria-label="15초 뒤로">\(icon.back15)</a>
-          <a class="pbtn big" href="macrec-play:toggle" aria-label="\(playing ? "일시정지" : "재생")"
-             title="\(playing ? "일시정지" : "재생")">\(playing ? icon.pause : icon.play)</a>
-          <a class="pbtn" href="macrec-play:fwd" title="15초 앞으로" aria-label="15초 앞으로">\(icon.fwd15)</a>
+          <a class="pbtn" href="macrec-play:back" title="\(t("Back 15 seconds"))" aria-label="\(t("Back 15 seconds"))">\(icon.back15)</a>
+          <a class="pbtn big" href="macrec-play:toggle" aria-label="\(t(playing ? "Pause" : "Play"))"
+             title="\(t(playing ? "Pause" : "Play"))">\(playing ? icon.pause : icon.play)</a>
+          <a class="pbtn" href="macrec-play:fwd" title="\(t("Forward 15 seconds"))" aria-label="\(t("Forward 15 seconds"))">\(icon.fwd15)</a>
           <div class="ptrack"><span class="pfill" style="width:\(String(format: "%.2f", pct))%"></span>\(track)</div>
           <span class="ptime"><b class="pnow">\(esc(libraryClock(seconds)))</b> / \(esc(libraryClock(duration)))</span>
         </div>
@@ -377,7 +367,7 @@ extension WebChrome {
                               showSilence: showSilence, seekable: seekable)
         guard !score.isEmpty else { return "" }
         let head = parseTranscriptHead(text)
-        let speakers = [("나", Int(head.micSeconds)), ("상대", Int(head.sysSeconds))].filter { $0.1 > 0 }
+        let speakers = [(t("Me"), Int(head.micSeconds)), (t("Them"), Int(head.sysSeconds))].filter { $0.1 > 0 }
         return "<div class=\"dg\">"
             + transcriptHeadHTML(title: title, day: day, head: head, speakers: speakers)
             + "<div class=\"sbody wide\">\(score)</div></div>"
@@ -393,13 +383,13 @@ extension WebChrome {
     {
         var figs = ""
         if head.minutes > 0 {
-            figs += fig(spanNumber(head.minutes * 60), spanUnit(head.minutes * 60), "길이")
+            figs += fig(spanNumber(head.minutes * 60), spanUnit(head.minutes * 60), t("Length"))
         }
         if head.micSeconds > 0 || head.sysSeconds > 0 {
-            figs += fig(spanNumber(Int(head.micSeconds)), spanUnit(Int(head.micSeconds)), "내 발화")
-            figs += fig(spanNumber(Int(head.sysSeconds)), spanUnit(Int(head.sysSeconds)), "상대 발화")
+            figs += fig(spanNumber(Int(head.micSeconds)), spanUnit(Int(head.micSeconds)), t("My speech"))
+            figs += fig(spanNumber(Int(head.sysSeconds)), spanUnit(Int(head.sysSeconds)), t("Their speech"))
         }
-        if head.attendees > 0 { figs += fig("\(head.attendees)", "명", "참석") }
+        if head.attendees > 0 { figs += fig("\(head.attendees)", t("people"), t("People")) }
         let total = max(speakers.reduce(0) { $0 + $1.seconds }, 1)
         let talk = speakers.map { s -> String in
             let pct = Int((Double(s.seconds) / Double(total) * 100).rounded())
@@ -409,10 +399,10 @@ extension WebChrome {
         }.joined()
         let when = [dayHeadline(day), head.range].filter { !$0.isEmpty }.joined(separator: " · ")
         let link = head.link.isEmpty ? ""
-            : "<a class=\"chip mlink\" href=\"\(esc(head.link))\">회의 링크 열기</a>"
+            : "<a class=\"chip mlink\" href=\"\(esc(head.link))\">\(t("Open meeting link"))</a>"
         return """
         <div class="dband thead">
-          <div class="eyebrow">회의</div>
+          <div class="eyebrow">\(t("Meeting"))</div>
           <div class="ttitle">\(esc(title))</div>
           <div class="twhen">\(esc(when))\(link)</div>
           \(figs.isEmpty ? "" : "<div class=\"figs\">\(figs)</div>")
@@ -433,17 +423,17 @@ extension WebChrome {
         if pendingDelete {
             return """
             <div class="dact warn">
-              <span class="dwarn">이 녹음과 딸린 파일을 휴지통으로 보냅니다. 되돌릴 수 없습니다.</span>
-              <a class="chip danger" href="macrec-delete-do:\(esc(rowKey))">지웁니다</a>
-              <a class="chip" href="macrec-delete-no:">그만두기</a>
+              <span class="dwarn">\(t("This sends the recording and its files to the Trash. It cannot be undone."))</span>
+              <a class="chip danger" href="macrec-delete-do:\(esc(rowKey))">\(t("Delete"))</a>
+              <a class="chip" href="macrec-delete-no:">\(t("Cancel"))</a>
             </div>
             """
         }
         let export = canExport
-            ? "<a class=\"chip\" href=\"macrec-export:\(esc(rowKey))\">내보내기</a>" : ""
+            ? "<a class=\"chip\" href=\"macrec-export:\(esc(rowKey))\">\(t("Export"))</a>" : ""
         return """
         <div class="dact">\(docSwitch(tabs: tabs, current: currentTab))\(export)
-          <a class="chip" href="macrec-delete-ask:\(esc(rowKey))">삭제…</a>
+          <a class="chip" href="macrec-delete-ask:\(esc(rowKey))">\(t("Delete…"))</a>
         </div>
         """
     }
@@ -455,8 +445,8 @@ extension WebChrome {
     /// 긴 회의에서는 그 접힌 줄이 화면 밖에 있어서, 실제로는 "요약만 보이는" 창이었다.
     static func docSwitch(tabs: [ViewChoice], current: String) -> String {
         guard tabs.count > 1 else { return "" }
-        let items = tabs.map { t in
-            "<a class=\"\(t.id == current ? "on" : "")\" href=\"macrec-doc:\(esc(t.id))\">\(esc(t.label))</a>"
+        let items = tabs.map { tab in
+            "<a class=\"\(tab.id == current ? "on" : "")\" href=\"macrec-doc:\(esc(tab.id))\">\(esc(t(tab.label)))</a>"
         }.joined()
         return "<span class=\"seg docseg\">\(items)</span>"
     }
@@ -477,7 +467,7 @@ extension WebChrome {
         }.joined()
         return """
         <div class="dg"><div class="dband">
-          <div class="eyebrow">상태</div>
+          <div class="eyebrow">\(t("Status"))</div>
           <div class="hero">\(mark(hero.level, big: true))<div class="hb">
             <b>\(esc(hero.headline))</b><span>\(esc(hero.detail))</span></div>\(actionChip(hero.action))</div>
         </div><div class="sbody">\(cards)</div></div>
@@ -515,19 +505,19 @@ extension WebChrome {
     static func viewOptionsHTML(saved: (String) -> String?) -> String {
         let rows = viewOptions.map { o in
             let segs = viewSegments(o, saved: saved(o.key)).map { seg in
-                "<a class=\"\(seg.on ? "on" : "")\" href=\"\(seg.href)\">\(esc(seg.choice.label))</a>"
+                "<a class=\"\(seg.on ? "on" : "")\" href=\"\(seg.href)\">\(esc(t(seg.choice.label)))</a>"
             }.joined()
             return """
-            <div class="orow"><div class="ob"><b>\(esc(o.label))</b><span>\(esc(o.hint))</span></div>
+            <div class="orow"><div class="ob"><b>\(esc(t(o.label)))</b><span>\(esc(t(o.hint)))</span></div>
               <span class="seg">\(segs)</span></div>
             """
         }.joined()
         return """
         <div class="dg"><div class="dband">
-          <div class="eyebrow">보기</div>
-          <div class="hero"><div class="hb"><b>이 창을 내 쪽으로 맞춥니다</b>
-            <span>고른 값은 바로 적용되고 다음에 열 때도 그대로입니다.</span></div></div>
-        </div><div class="sbody"><div class="dlab">이 창</div>\(rows)</div></div>
+          <div class="eyebrow">\(t("View"))</div>
+          <div class="hero"><div class="hb"><b>\(t("Tune this window to you"))</b>
+            <span>\(t("Choices apply at once and stay for next time."))</span></div></div>
+        </div><div class="sbody"><div class="dlab">\(t("This window"))</div>\(rows)</div></div>
         """
     }
 
@@ -561,15 +551,15 @@ extension WebChrome {
         let bar = """
         <div class="lbar">\(active ? "<span class=\"ldot\"></span><b>Live</b>" : "")
           <a class="chip\(active ? " on" : "")" href="macrec-live:\(active ? "stop" : "start")">
-            \(active ? "라이브 자막 끄기" : "라이브 자막 켜기")</a></div>
+            \(t(active ? "Turn live captions off" : "Turn live captions on"))</a></div>
         """
         if lines.isEmpty {
-            return "<div class=\"dg\"><div class=\"dband\"><div class=\"eyebrow\">라이브 자막</div>"
+            return "<div class=\"dg\"><div class=\"dband\"><div class=\"eyebrow\">\(t("Live captions"))</div>"
                 + bar + "</div><div class=\"lempty\">"
-                + (active ? "듣고 있습니다 — 말이 들어오면 여기에 쌓입니다." : "진행 중인 세션이 없습니다.")
+                + t(active ? "Listening — words will collect here." : "No session running.")
                 + "</div></div>"
         }
-        return "<div class=\"dg\"><div class=\"dband\"><div class=\"eyebrow\">라이브 자막</div>"
+        return "<div class=\"dg\"><div class=\"dband\"><div class=\"eyebrow\">\(t("Live captions"))</div>"
             + bar + "</div><div class=\"lbody\">\(lines)</div></div>"
     }
 }
@@ -610,10 +600,10 @@ extension WebChrome {
         <div class="month">
           <div class="mhead"><b class="mtitle">\(esc(monthTitle(month)))</b>
             <a class="mnav" href="macrec-month:\(esc(monthShift(month, by: -1, calendar: cal)))"
-               title="이전 달" aria-label="이전 달">‹</a>
+               title="\(t("Previous month"))" aria-label="\(t("Previous month"))">‹</a>
             <a class="mnav" href="macrec-month:\(esc(monthShift(month, by: 1, calendar: cal)))"
-               title="다음 달" aria-label="다음 달">›</a>
-            <a class="chip" href="macrec-month:\(esc(String(today.prefix(7))))">이번 달</a></div>
+               title="\(t("Next month"))" aria-label="\(t("Next month"))">›</a>
+            <a class="chip" href="macrec-month:\(esc(String(today.prefix(7))))">\(t("This month"))</a></div>
           <div class="wdays">\(head)</div>
           <div class="grid">\(body)</div>
         </div>
@@ -621,9 +611,5 @@ extension WebChrome {
     }
 
     /// "2026-03" → "2026년 3월".
-    static func monthTitle(_ month: String) -> String {
-        let p = month.split(separator: "-")
-        guard p.count == 2, let y = Int(p[0]), let m = Int(p[1]) else { return month }
-        return "\(y)년 \(m)월"
-    }
+    static func monthTitle(_ month: String) -> String { uiMonthTitle(month) }
 }

@@ -413,15 +413,16 @@ s11() {
   if [[ ! -x "$bin" ]]; then skip "s11: macrec 바이너리 없음 (install.sh)"; return; fi
   local dir="$SCRATCH/shots" out n missing=""
   out=$("$bin" web-window "$dir" 2>&1)
-  # 여덟 화면 = 빈 라이브러리 / 목록+트랜스크립트(회의 머리 포함) / 좁은 창 / 월 그리드 /
-  # 다이제스트 공간안 / 요약 문서 / 보기 옵션 / 상태. 각각이 실제 사용자가 도달하는 화면이고,
-  # 하나라도 비면 그 경로가 죽은 것이다.
-  for f in empty default small month digest summary view status; do
+  # 아홉 화면 = 빈 라이브러리 / 목록+트랜스크립트(회의 머리 포함) / 좁은 창 / 월 그리드 /
+  # 다이제스트 공간안 / 요약 문서 / 보기 옵션 / 상태 / 한국어. 각각이 실제 사용자가 도달하는
+  # 화면이고, 하나라도 비면 그 경로가 죽은 것이다. 한국어 한 장은 번역이 화면에 어떻게 앉는지를
+  # (줄바꿈, 폭, 잘림) 보기 위한 것 — 셀프테스트는 문자열만 보고 폭은 못 본다.
+  for f in empty default small month digest summary view status korean; do
     [[ -s "$dir/$f.png" ]] || missing="$missing $f"
   done
   n=$(find "$dir" -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
-  if print -r -- "$out" | grep -q "web-window: 8 shots" && [[ "$n" -eq 8 && -z "$missing" ]]; then
-    pass "s11: 비어 있지 않은 여덟 화면 (빈 상태·목록·좁은 창·월·다이제스트·요약·보기·상태)"
+  if print -r -- "$out" | grep -q "web-window: 9 shots" && [[ "$n" -eq 9 && -z "$missing" ]]; then
+    pass "s11: 비어 있지 않은 아홉 화면 (빈 상태·목록·좁은 창·월·다이제스트·요약·보기·상태·한국어)"
   else
     fail "s11: web-window — $(print -r -- "$out" | tail -2 | tr '\n' ' ') (png=$n, 없음:$missing)"
   fi

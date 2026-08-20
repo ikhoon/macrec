@@ -343,7 +343,7 @@ enum WebChrome {
     static func rail(section: String, capture: (title: String, level: String)?) -> String {
         // 위는 가는 곳(라이브·라이브러리), 아래는 이 앱의 형편(상태·녹음 표시). 성격이 달라서
         // 한 줄로 붙여 두면 셋 중 어느 것이 목적지인지 흐려진다.
-        let items = [("live", "라이브 자막", icon.wave), ("library", "라이브러리", icon.stack)]
+        let items = [("live", t("Live captions"), icon.wave), ("library", t("Library"), icon.stack)]
         let navs = items.map { id, label, svg in
             "<a class=\"nav\(section == id ? " on" : "")\" href=\"macrec-go:\(id)\" title=\"\(esc(label))\" "
                 + "aria-label=\"\(esc(label))\">\(svg)</a>"
@@ -353,10 +353,10 @@ enum WebChrome {
         } ?? ""
         let foot = """
         <div class="railfoot">\(dot)
-          <a class="nav\(section == "view" ? " on" : "")" href="macrec-go:view" title="보기"
-             aria-label="보기">\(icon.gear)</a>
-          <a class="nav\(section == "status" ? " on" : "")" href="macrec-go:status" title="상태"
-             aria-label="상태">\(icon.pulse)</a>
+          <a class="nav\(section == "view" ? " on" : "")" href="macrec-go:view" title="\(t("View"))"
+             aria-label="\(t("View"))">\(icon.gear)</a>
+          <a class="nav\(section == "status" ? " on" : "")" href="macrec-go:status" title="\(t("Status"))"
+             aria-label="\(t("Status"))">\(icon.pulse)</a>
         </div>
         """
         return "<nav class=\"rail\">\(navs)\(foot)</nav>"
@@ -374,11 +374,11 @@ enum WebChrome {
         """
         <div class="lhead">
           <span class="seg">
-            <a class="\(monthMode ? "" : "on")" href="macrec-view:list" title="목록" aria-label="목록">\(icon.rows)</a>
-            <a class="\(monthMode ? "on" : "")" href="macrec-view:month" title="월" aria-label="월">\(icon.cal)</a>
+            <a class="\(monthMode ? "" : "on")" href="macrec-view:list" title="\(t("List"))" aria-label="\(t("List"))">\(icon.rows)</a>
+            <a class="\(monthMode ? "on" : "")" href="macrec-view:month" title="\(t("Month"))" aria-label="\(t("Month"))">\(icon.cal)</a>
           </span>
           <a class="chip\(digestOnly ? " on" : "")" href="macrec-scope:\(digestOnly ? "all" : "digest")"
-             role="switch" aria-checked="\(digestOnly)">요약만</a>
+             role="switch" aria-checked="\(digestOnly)">\(t("Digests"))</a>
         </div>
         \(searchRow(query))
         """
@@ -388,11 +388,11 @@ enum WebChrome {
     /// 찾는 중에 그 둘을 못 쓰게 된다.
     static func searchRow(_ query: String) -> String {
         let clear = query.isEmpty ? ""
-            : "<a class=\"sclear\" href=\"macrec-find:\" title=\"지우기\" aria-label=\"검색 지우기\">×</a>"
+            : "<a class=\"sclear\" href=\"macrec-find:\" title=\"\(t("Clear search"))\" aria-label=\"\(t("Clear search"))\">×</a>"
         return """
         <form class="srow" action="macrec-find:" method="get">
           <input class="sfield" type="search" name="q" value="\(esc(query))"
-                 placeholder="제목과 본문에서 찾기" autocomplete="off" spellcheck="false">
+                 placeholder="\(esc(t("Search titles and text")))" autocomplete="off" spellcheck="false">
           \(clear)
         </form>
         """
@@ -445,14 +445,14 @@ extension WebChrome {
     static func listRows(_ days: [LibraryDay], selectedKey: String?, today: String, yesterday: String,
                          snippets: [URL: String] = [:]) -> String
     {
-        guard !days.isEmpty else { return "<div class=\"listempty\">아직 아무것도 없습니다.<br>회의가 녹음되면 여기에 쌓입니다.</div>" }
+        guard !days.isEmpty else { return "<div class=\"listempty\">\(t("Nothing here yet.<br>Recorded meetings will collect here."))</div>" }
         var out = "<div class=\"rows\">"
         for day in days {
             out += "<div class=\"day\">" + esc(dayHeadline(day.day, today: today, yesterday: yesterday)) + "</div>"
             for (i, e) in day.entries.enumerated() {
                 let key = rowKey(day: day.day, index: i)
                 let on = selectedKey == key ? " on" : ""
-                let name = e.kind == .digest ? "일간 다이제스트" : (e.title ?? "(제목 없음)")
+                let name = e.kind == .digest ? t("Daily digest") : (e.title ?? t("(untitled)"))
                 out += "<a class=\"row\(on)\" href=\"macrec-open:\(esc(key))\" title=\"\(esc(libraryRowText(e)))\">"
                     + kindIcon(e.kind) + rowTime(e.time) + "<span class=\"n\">\(esc(name))"
                     + (snippets[e.url].map { "<i class=\"sn\">\(esc($0))</i>" } ?? "")
@@ -496,7 +496,7 @@ extension WebChrome {
                             query: String = "", snippets: [URL: String] = [:],
                             monthGrid: String? = nil, density: String = "normal") -> String
     {
-        let doc = body ?? "<div class=\"blank\">왼쪽에서 하나 고르세요.</div>"
+        let doc = body ?? "<div class=\"blank\">\(t("Pick one on the left."))</div>"
         // 목록 밀도는 표에서 온다. 모르는 값이면 보통 — 저장된 문자열을 그대로 CSS에 꽂으면
         // 아무 규칙도 안 걸린 화면이 조용히 나온다.
         let pad = listDensityPadding[density] ?? listDensityPadding["normal"]!

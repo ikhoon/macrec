@@ -451,12 +451,30 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
                                                                    baseURL: URL(fileURLWithPath: "/tmp/s.md")),
                                         today: "2026-03-02", yesterday: "2026-03-01",
                                         capture: ("녹음 중 · 마이크 40%", "ok"))
+    // 한국어 화면. 페이지를 만드는 동안만 언어를 바꾼다 — 스냅샷은 일회용 저장소를 쓰므로
+    // 사용자의 설정을 건드리지 않는다.
+    Pref.d.set("ko", forKey: UILang.key)
+    let koreanPage = WebChrome.libraryPage(days: days, selectedKey: WebChrome.rowKey(day: days[0].day, index: 1),
+                                           body: WebChrome.docActions(rowKey: sumKey, canExport: true,
+                                                                      pendingDelete: false,
+                                                                      tabs: docTabs, currentTab: "transcript")
+                                               + WebChrome.transcriptDocHTML(
+                                                   title: "프로젝트 킥오프", day: "2026-03-02",
+                                                   text: SnapshotFixture.md, startSeconds: 14 * 3600,
+                                                   elapsed: true, showSilence: true, seekable: true)
+                                               + WebChrome.playerHTML(duration: 3600, at: 742, playing: true),
+                                           today: "2026-03-02", yesterday: "2026-03-01",
+                                           capture: ("녹음 중 · 마이크 40%", "ok"))
+    Pref.d.set("en", forKey: UILang.key)
     for (label, size, page) in [("empty", NSSize(width: 1320, height: 860), empty),
                                 ("month", NSSize(width: 1320, height: 900), month),
                                 ("default", NSSize(width: 1320, height: 860), html),
                                 ("small", NSSize(width: 900, height: 560), html),
                                 ("digest", NSSize(width: 1320, height: 900), dhtml),
                                 ("view", NSSize(width: 1320, height: 860), viewPage),
+                                // 한국어로도 한 장. 영어만 렌더하면 번역이 화면에서 어떻게 앉는지를
+                                // (줄바꿈, 폭, 잘림) 영원히 안 보게 된다 — 셀프테스트는 문자열만 본다.
+                                ("korean", NSSize(width: 1320, height: 860), koreanPage),
                                 ("status", NSSize(width: 1320, height: 860), statusPage),
                                 ("summary", NSSize(width: 1320, height: 900), sumPage)]
     {

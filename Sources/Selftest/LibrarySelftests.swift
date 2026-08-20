@@ -119,7 +119,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         let optHTML = WebChrome.viewOptionsHTML { _ in nil }
         check("보기 화면: 표의 모든 옵션과 모든 선택지가 실제로 그려지고, 각각 저장 주소를 갖는다",
               viewOptions.allSatisfy { o in
-                  optHTML.contains(o.label) && optHTML.contains(o.hint)
+                  optHTML.contains(WebChrome.esc(o.label)) && optHTML.contains(WebChrome.esc(o.hint))
                       && o.choices.allSatisfy { optHTML.contains("macrec-set:\(o.key)/\($0.id)") }
               }
                   // 저장값이 없으면 fallback에 불이 들어와 있어야 한다 — 아무 데도 안 켜진 세그먼트는
@@ -297,7 +297,9 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && monthShift("2026-12", by: 1, calendar: cal) == "2027-01"
               // CONTENT, not count (count==7 is true by construction — a vacuous pin): Sunday-first
               // English letters, exactly. The view builds its own gregorian/POSIX calendar the same way.
-              && weekdayHeaders(calendar: cal) == ["S", "M", "T", "W", "T", "F", "S"]
+              && weekdayHeaders(calendar: cal) == ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+              // 주 시작 요일은 사용자 설정 그대로 — 월요일 시작이면 Mon부터.
+              && uiWeekdayNames(firstWeekday: 2) == ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
               && libraryGridCalendar(from: cal).identifier == .gregorian)
     // Month VIEW: a day cell shows the first N entries as chips, the rest fold into a "+N" overflow, and
     // each chip's label reads by kind (digest / audio / a titled transcript). entriesByDayMap keys lookups.
@@ -666,7 +668,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     check("트랜스크립트 문서: 머리+악보가 한 함수에서 나오고, 스탬프가 없으면 빈 문자열",
           docWithStamps.contains("킥오프") && docWithStamps.contains("dband thead")
               && docWithStamps.contains("class=\"score\"")
-              && docWithStamps.contains("길이")
+              && docWithStamps.contains("Length")
               && WebChrome.transcriptDocHTML(title: "x", day: "2026-03-02", text: "# 스탬프 없음",
                                              startSeconds: 0, elapsed: true, showSilence: true,
                                              seekable: false).isEmpty)
@@ -703,6 +705,71 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     // 없어서 못 잡았다.
     let dragDepth = WebWindow.shared.windowDragDepthForTest()
     check("웹 창: 위쪽 띠를 누르면 창이 끌린다 (드래그 깊이 \(Int(dragDepth))pt)", dragDepth >= 44)
+    // 언어 — 번역 빠진 문구는 영어로 새어 나온다. 사람 눈으로는 못 잡는다: 영어 화면에서는 원래
+    // 영어고, 한국어 화면에서는 한 줄만 영어라 눈에 안 띈다. 그래서 모든 화면을 각 언어로 그린 뒤
+    // "번역이 없어서 영어를 그대로 냈다"고 기록된 키가 하나라도 있는지 본다.
+    do {
+        let saved = Pref.d.string(forKey: UILang.key)
+        let langDays = libraryFixtureDays()
+        let langSide = """
+        {"date":"2026-03-02","decisions":[{"text":"d","meeting":"m"}],
+         "actionItems":[{"text":"a","owner":"me","done":false}],
+         "facts":{"recordedSeconds":3600,
+                  "meetings":[{"title":"m","startSeconds":32400,"seconds":600},{"title":"","startSeconds":36000,"seconds":600}],
+                  "speech":[{"speaker":"me","seconds":100}]}}
+        """
+        /// 창이 그릴 수 있는 모든 화면. 새 화면을 만들면 여기에 한 줄 — 안 그리면 그 화면의 번역
+        /// 누락은 영원히 안 잡힌다.
+        func renderEveryScreen() -> String {
+            var out = WebChrome.rail(section: "library", capture: ("x", "ok"))
+            out += WebChrome.listHeader(monthMode: false, digestOnly: true, query: "q")
+            out += WebChrome.listRows(langDays, selectedKey: nil, today: "2026-03-02", yesterday: "2026-03-01")
+            out += WebChrome.listRows([], selectedKey: nil, today: "", yesterday: "")
+            out += WebChrome.monthHTML(month: "2026-03", entriesByDay: entriesByDayMap(langDays),
+                                       today: "2026-03-02", selectedKey: nil)
+            let rows = todayHealth(HealthInputs())
+            out += WebChrome.statusHTML(rows, hero: healthHero(rows))
+            out += WebChrome.liveHTML(active: true, lines: "")
+            out += WebChrome.liveHTML(active: false, lines: "")
+            out += WebChrome.viewOptionsHTML { _ in nil }
+            out += WebChrome.docActions(rowKey: "k", canExport: true, pendingDelete: false,
+                                        tabs: docTabs, currentTab: "summary")
+            out += WebChrome.docActions(rowKey: "k", canExport: true, pendingDelete: true)
+            out += WebChrome.playerHTML(duration: 3600, at: 60, playing: true)
+            out += WebChrome.playerHTML(duration: 3600, at: 60, playing: false)
+            out += WebChrome.transcriptDocHTML(title: "t", day: "2026-03-02", text: SnapshotFixture.md,
+                                               startSeconds: 14 * 3600, elapsed: true,
+                                               showSilence: true, seekable: true)
+            out += parseDigestSidecar(langSide).map { WebChrome.digestSpaceHTML($0) } ?? ""
+            out += WebChrome.libraryPage(days: [], selectedKey: nil, body: nil,
+                                         today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
+            out += uiSpan(4000) + uiSpan(90) + uiSpan(5) + uiSpan(0) + uiSpanUnit(60) + uiHourTick(9)
+            out += uiDayHeadline("2026-03-02", today: "2026-03-02", yesterday: "2026-03-01")
+            out += uiDayHeadline("2026-03-01", today: "2026-03-02", yesterday: "2026-03-01")
+            out += uiDayHeadline("2026-02-14") + uiMonthTitle("2026-03")
+            return out
+        }
+        var missed: [String: [String]] = [:]
+        for lang in UILang.choices.map(\.id) {
+            Pref.d.set(lang, forKey: UILang.key)
+            uiTextMisses = []
+            _ = renderEveryScreen()
+            if !uiTextMisses.isEmpty { missed[lang] = uiTextMisses.sorted() }
+        }
+        Pref.d.set(saved, forKey: UILang.key)
+        for (lang, keys) in missed { elog("selftest: \(lang) 번역 없음 — \(keys.joined(separator: " | "))") }
+        check("언어: 모든 화면을 각 언어로 그려도 번역이 빠진 문구가 없다", missed.isEmpty)
+        // 그리고 실제로 말이 바뀌는지. 표만 채우고 t()를 안 태운 문구는 위 검사를 통과한다.
+        Pref.d.set("ko", forKey: UILang.key)
+        let ko = renderEveryScreen()
+        Pref.d.set("en", forKey: UILang.key)
+        let en = renderEveryScreen()
+        Pref.d.set(saved, forKey: UILang.key)
+        check("언어: 한국어로 고르면 화면이 실제로 한국어가 된다",
+              ko.contains("라이브러리") && ko.contains("요약만") && ko.contains("오늘 · 3월 2일")
+                  && en.contains("Library") && en.contains("Digests") && en.contains("Today · Mar 2")
+                  && !en.contains("라이브러리"))
+    }
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"
