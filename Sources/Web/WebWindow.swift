@@ -152,8 +152,11 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         let content = NSView()
         content.addSubview(v)
         // 창을 끌 수 있게 하는 것은 CSS 여백이 아니라 이 띠다. 웹뷰는 자기 영역의 마우스
-        // 이벤트를 전부 먹으므로, 페이지가 위쪽 34pt를 비워둬도 AppKit에는 드래그가 도달하지
-        // 않는다 — 실제로 창이 안 움직였고, 설계 노트에 적어둔 가정이 틀렸다.
+        // 이벤트를 전부 먹으므로, 페이지가 위쪽을 비워둬도 AppKit에는 드래그가 도달하지 않는다.
+        //
+        // 34pt로 시작했는데 사용자가 다시 "창이 안 움직인다"고 했다. 띠는 멀쩡했고 너무 얕았다 —
+        // 눈에 보이는 헤더(목록/월 세그먼트, 내보내기 칩)는 42pt부터라, 사람은 그 줄을 잡는다.
+        // 46pt는 그 줄 바로 위까지다. 더 키우면 컨트롤이 띠 밑으로 들어가 안 눌린다.
         let drag = WindowDragStrip()
         drag.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(drag, positioned: .above, relativeTo: v)
@@ -165,11 +168,31 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
             drag.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             drag.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             drag.topAnchor.constraint(equalTo: content.topAnchor),
-            drag.heightAnchor.constraint(equalToConstant: 34),
+            drag.heightAnchor.constraint(equalToConstant: 46),
         ])
         w.contentView = content
         window = w
         web = v
+    }
+
+    /// 창 맨 위에서 아래로 내려가며, 어디까지 눌러야 창이 끌리는지(pt).
+    ///
+    /// 웹뷰는 자기 영역의 마우스 이벤트를 전부 먹으므로, 페이지가 위쪽을 비워 둬도 AppKit에는
+    /// 드래그가 도달하지 않는다. 실제로 두 번 창이 안 움직였고 두 번 다 사용자가 먼저 찾았다 —
+    /// 눈으로 확인할 수 없는 성질이라 뷰 계층에 직접 묻는다. 창은 띄우지 않는다.
+    func windowDragDepthForTest() -> CGFloat {
+        if window == nil { build() }
+        guard let content = window?.contentView, let frame = content.superview else { return 0 }
+        content.layoutSubtreeIfNeeded()   // 제약만 걸린 상태에서 물으면 모든 프레임이 0이다
+        var depth: CGFloat = 0
+        var y: CGFloat = 1
+        while y < 90 {
+            let p = NSPoint(x: content.bounds.midX, y: content.bounds.maxY - y)
+            guard content.hitTest(content.convert(p, to: frame)) is WindowDragStrip else { break }
+            depth = y
+            y += 1
+        }
+        return depth
     }
 
     // MARK: 클릭 왕복

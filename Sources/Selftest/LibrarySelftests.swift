@@ -698,6 +698,11 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && searchBodies([root.appendingPathComponent("gone.md")], cache: [:]).bodies.isEmpty)
         try? FileManager.default.removeItem(at: root)
     }
+    // 창을 끄는 띠. 웹뷰가 그 자리를 먹으면 창이 안 움직인다 — 눈으로는 확인이 안 되는 성질이라
+    // 뷰 계층에 직접 묻는다. 사용자가 두 번 "창이 안 움직인다"고 알려줬고, 두 번 다 이 검사가
+    // 없어서 못 잡았다.
+    let dragDepth = WebWindow.shared.windowDragDepthForTest()
+    check("웹 창: 위쪽 띠를 누르면 창이 끌린다 (드래그 깊이 \(Int(dragDepth))pt)", dragDepth >= 44)
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"

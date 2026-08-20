@@ -37,7 +37,7 @@ enum WebChrome {
 
     /* ---- rail ---- */
     .rail{background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;
-          align-items:center;padding-top:34px}
+          align-items:center;padding-top:46px}
     .nav{width:40px;height:40px;display:flex;align-items:center;justify-content:center;border-radius:8px;
          color:var(--dim);margin-bottom:8px;cursor:default}
     .nav:hover{background:#1E1E22;color:var(--tm)}
@@ -52,7 +52,7 @@ enum WebChrome {
 
     /* ---- list ---- */
     .list{background:var(--bg);border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
-    .lhead{display:flex;gap:8px;padding:34px 15px 11px;border-bottom:1px solid var(--line);flex:none}
+    .lhead{display:flex;gap:8px;padding:46px 15px 11px;border-bottom:1px solid var(--line);flex:none}
     .seg{display:inline-flex;border-radius:7px;overflow:hidden;font-size:12px;background:var(--seg)}
     .seg a{padding:5px 10px;display:flex;align-items:center;color:var(--dim);cursor:default}
     .seg a.on{background:var(--sigbg);color:var(--sig);font-weight:600}
@@ -95,7 +95,7 @@ enum WebChrome {
     .listempty{padding:40px 20px;text-align:center;color:var(--dim);font-size:12.5px}
 
     /* ---- document ---- */
-    .doc{background:var(--doc);overflow-y:auto;min-width:0;padding:34px 34px 60px}
+    .doc{background:var(--doc);overflow-y:auto;min-width:0;padding:46px 34px 60px}
     .doc h1{font-size:25px;font-weight:640;letter-spacing:-.02em;color:var(--tx);margin-bottom:13px;
             word-break:normal;text-wrap:balance}
     .doc h2{font-size:12.5px;font-weight:700;letter-spacing:.08em;color:var(--tx);margin:22px 0 8px}
@@ -155,8 +155,12 @@ enum WebChrome {
     .ptime b{font-weight:inherit;color:var(--tx)}
 
     /* ---- 다이제스트: 테두리로 나누지 않고 여백으로 묶는다 ---- */
-    .dg{margin:-34px -34px 0}
-    .dband{padding:44px 34px 30px;background:linear-gradient(180deg,#1B1B22 0%,var(--doc) 100%)}
+    /* 좌우로만 흘려보낸다. 위로도 흘리면 밴드의 밝은 색이 창 맨 위 34pt를 문서 열에서만 덮어서,
+     레일·목록 열과 색이 갈린 반쪽짜리 띠가 생긴다. */
+    .dg{margin:0 -34px 0}
+    /* 배경 없이 여백과 크기 차로만 묶는다. 그라디언트를 쓰면 시작하는 자리에 가로선이 생기고,
+       창 맨 위 34pt(드래그 띠)와 그 아래가 다른 색으로 갈린다 — 위쪽이 반쪽으로 보이던 원인이다. */
+    .dband{padding:20px 34px 30px}
     .eyebrow{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.16em;color:#9A9AA4;margin-bottom:13px}
     .ddate{font:600 clamp(30px,3.6vw,48px)/1 -apple-system,sans-serif;letter-spacing:-.035em;color:var(--tx)}
     /* ---- 회의 하나의 머리 ---- */
@@ -188,7 +192,9 @@ enum WebChrome {
                     font:10.5px ui-monospace,Menlo,monospace;color:#8E8E99;font-variant-numeric:tabular-nums}
 
     /* ---- 문서 머리의 행동 ---- */
-    .dact{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin:-14px 0 18px}
+    /* 위로 당기지 않는다. 창 위 34pt는 창을 끄는 띠(WindowDragStrip)라 그 안의 것은 눌리지 않는다 —
+     내보내기·삭제 버튼의 윗부분이 실제로 죽어 있었다. */
+    .dact{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin:0 0 18px}
     /* 문서 전환은 왼쪽 끝, 내보내기·삭제는 오른쪽 끝. 무엇을 보는지와 무엇을 하는지는 다른 일이다 */
     .docseg{margin-right:auto}
     .dact.warn{justify-content:flex-start;background:#241C1C;border:1px solid #3A2A2A;
