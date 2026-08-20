@@ -157,6 +157,41 @@ concise and specific to macrec; don't pad the file with generic advice.
    measuring a different layer. (The same review also added `s10quit` — the complement that asserts a
    deliberate Quit STAYS quit, so a regression that ignored the flag can't slip through.)
 
+22. **A pure decision with no caller is a rule that exists twice.** `libraryDeletionSet`,
+    `librarySummarySlot`, `viewOptions` and `macrecSeekSeconds` were all written, selftested, and then
+    NOT called — the window re-derived each one in three lines of its own. Every time, the copy was
+    weaker than the original: delete left the audio and the digest sidecar behind (while the
+    confirmation promised "and its files"), re-run-summary vanished entirely, four view options had no
+    screen, and `Double(body)` let `macrec-seek:-5` through a parser that exists to reject it.
+    **Grep for a function's callers before trusting that it runs.** A green selftest over an uncalled
+    function proves nothing about the app.
+23. **Positions are only valid in the list that produced them.** The row key is `day~index` over the
+    FILTERED list. Delete and Export re-scanned the library unfiltered and used that index — so
+    deleting while a search was active trashed a different recording. When an identity is positional,
+    resolve it against the exact collection that rendered it, or carry the resolved value forward.
+24. **Fixture data cannot show you scale.** The fixture has six rows and three-per-day; the real
+    library has 243 entries over 48 days. Only the real render showed that the month grid clipped its
+    own "+N" overflow marker (so a day with eight meetings looked like a day with three) and that every
+    transcript stamp read `+0:00`. `qa.sh s14` now renders the real library at three sizes. **Render
+    real data before believing a screen works.**
+25. **When a file's stamps and its name disagree, the name is the guess.** Transcript stamps are
+    wall-clock from the SEGMENT start; the file name carries the CALENDAR EVENT start. Anchoring on the
+    name made every seek 30 minutes early on calendar-titled meetings, and clamped every line before the
+    event start to zero. Derive the anchor from the file's own content and the invariants it must
+    satisfy (rotation is clock-aligned; the last stamp lies inside the audio's duration).
+26. **A test that opens a window is a test that changed the app.** A selftest called `show()` to prove
+    the tray menu opens the right section and put a real window on the maintainer's screen. Extract the
+    decision (`openSection`) and test that; never drive AppKit presentation from `selftest`.
+27. **Some properties are invisible to both snapshots and click probes.** Window dragging is one: the
+    strip does not render, and the click probe only sees inside the page. Twice the maintainer reported
+    "the window won't move" — the second time the strip was alive and merely 34 pt deep, under a header
+    whose controls start at 42 pt. Ask the view hierarchy directly (`windowDragDepthForTest`) when the
+    property lives between AppKit and the page.
+28. **Missing translations are invisible to human review.** In English they read as English; in Korean
+    only one line is English. `t()` records every key it could not translate, and a selftest renders
+    EVERY screen in EVERY language and asserts that set is empty. It caught three on its first run.
+    The same shape applies to any fallback that degrades silently.
+
 ## 3. CS fundamentals we hold ourselves to
 
 The bugs here have been fundamentals, not exotica: unhandled states, controls bound to nothing,
