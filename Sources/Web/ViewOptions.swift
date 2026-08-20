@@ -20,6 +20,9 @@ struct ViewChoice: Equatable {
 struct ViewOption: Equatable {
     let key: String          // Pref 키 = 이 옵션의 신원
     let label: String        // 설정에서 사람이 읽는 이름
+    /// 한 줄 설명. 선택지 이름만으로는 무엇이 달라지는지 모르는 것들이 있다 — "공간"이 무슨 뜻인지
+    /// 는 눌러 보기 전에 알 수 없다. 설명도 표의 한 칸이므로 새 옵션이 설명을 빠뜨릴 수 없다.
+    let hint: String
     let choices: [ViewChoice]
     /// 저장된 값이 없거나 알아볼 수 없을 때. 첫 항목이 아니라 명시한다 — 표의 순서를 바꿨을 때
     /// 사용자의 기본값이 조용히 따라 움직이면 안 된다.
@@ -29,23 +32,32 @@ struct ViewOption: Equatable {
 /// 새 보기 하나 = 여기 한 줄.
 let viewOptions: [ViewOption] = [
     ViewOption(key: "webDigestView", label: "다이제스트",
+               hint: "하루 요약을 어떤 모양으로 여는지.",
                choices: [ViewChoice(id: "space", label: "공간"),
                          ViewChoice(id: "timeline", label: "타임라인"),
                          ViewChoice(id: "text", label: "텍스트")],
                fallback: "space"),
     ViewOption(key: "webStampStyle", label: "트랜스크립트 시간",
+               hint: "발화 앞의 시각을 회의 시작부터 잰 시간으로 볼지, 벽시계로 볼지.",
                choices: [ViewChoice(id: "elapsed", label: "경과 (+1:12)"),
                          ViewChoice(id: "clock", label: "벽시계 (14:01)")],
                fallback: "elapsed"),
     ViewOption(key: "webListDensity", label: "목록 밀도",
+               hint: "왼쪽 목록의 한 줄 높이.",
                choices: [ViewChoice(id: "roomy", label: "넉넉"),
                          ViewChoice(id: "normal", label: "보통"),
                          ViewChoice(id: "tight", label: "촘촘")],
                fallback: "normal"),
     ViewOption(key: "webShowSilence", label: "침묵 구간",
+               hint: "말이 없던 90초 이상 구간을 트랜스크립트에 표시할지.",
                choices: [ViewChoice(id: "on", label: "표시"),
                          ViewChoice(id: "off", label: "숨김")],
                fallback: "on"),
+    ViewOption(key: "webDocOpen", label: "회의를 열 때",
+               hint: "요약이 있는 회의를 어느 문서로 열지. 요약이 없으면 언제나 트랜스크립트다.",
+               choices: [ViewChoice(id: "summary", label: "요약"),
+                         ViewChoice(id: "transcript", label: "트랜스크립트")],
+               fallback: "summary"),
 ]
 
 /// 저장값 → 실제로 존재하는 선택. 표에 없는 값(오래된 빌드가 남긴 것, 손으로 고친 defaults)은
@@ -57,6 +69,20 @@ func viewChoice(_ option: ViewOption, saved: String?) -> String {
 }
 
 func viewOption(key: String) -> ViewOption? { viewOptions.first { $0.key == key } }
+
+/// 문서 전환이 쓰는 이름은 "회의를 열 때" 옵션의 선택지 그대로다. 두 곳에 따로 적으면 옵션에서
+/// 고를 수 있는데 화면에서는 못 여는 문서가 생긴다.
+let docTabs: [ViewChoice] = viewOption(key: "webDocOpen")?.choices ?? []
+let docTabIds: Set<String> = Set(docTabs.map(\.id))
+
+/// 이 회의가 실제로 가진 문서와, 그중 지금 열 문서.
+///
+/// 요약이 없는 회의는 고를 것이 없으므로 세그먼트도 없고 언제나 트랜스크립트다 — 옵션이 요약을
+/// 가리켜도 그렇다. 없는 문서를 가리킨 채로 빈 본문을 그리는 것이 이 창에서 반복된 결함이다.
+func docTabState(hasSummary: Bool, chosen: String?, preferred: String) -> (tabs: [ViewChoice], current: String) {
+    guard hasSummary else { return ([], "transcript") }
+    return (docTabs, chosen ?? preferred)
+}
 
 /// 하나의 옵션을 세그먼트로 그릴 때 필요한 전부. 그리는 쪽과 누르는 쪽이 이 배열 하나를 공유하므로,
 /// 화면에 있는데 눌리지 않는 항목이나 눌리는데 화면에 없는 항목이 생길 수 없다.
@@ -77,6 +103,10 @@ func viewSetEvent(_ url: URL) -> (key: String, id: String)? {
     return (String(parts[0]), String(parts[1]))
 }
 
+/// 레일이 갈 수 있는 곳. 그리는 쪽(WebChrome.rail)과 받는 쪽(webEvent)이 이 하나를 본다 —
+/// 따로 적었더니 `macrec-live`가 그려지기만 하고 받는 쪽에 없어서 죽은 버튼이 됐던 적이 있다.
+let railSections: Set<String> = ["live", "library", "status", "view"]
+
 // MARK: - 페이지가 돌려보내는 이벤트
 
 /// 페이지의 클릭 하나가 앱에서 뜻하는 것. 창은 이걸 만들기만 하고 해석하지 않는다.
@@ -95,6 +125,9 @@ enum WebEvent: Equatable {
     case cancelDelete                  // 확인을 물린다
     case month(String)                 // 그리드가 보여줄 달 "yyyy-MM"
     case day(String)                   // 그 날의 목록으로 ("+N" 넘침)
+    case doc(tab: String)              // 이 회의의 어느 문서를 볼지 (요약/트랜스크립트)
+    case act(id: String)               // 상태 줄이 내놓은 행동 (권한 허용, 캡처 시험, 로그 열기…)
+    case checkbox(line: Int)           // 문서의 할 일 체크박스 (원본 파일의 줄 번호)
 }
 
 /// URL → 이벤트. 표에 없는 것은 nil이므로, 페이지가 보낼 수 있는 것만 앱에 도달한다.
@@ -104,7 +137,7 @@ func webEvent(_ url: URL) -> WebEvent? {
     switch url.scheme {
     case "macrec-open": return body.isEmpty ? nil : .open(rowKey: String(body))
     case "macrec-go":
-        return ["live", "library", "status"].contains(String(body)) ? .go(section: String(body)) : nil
+        return railSections.contains(String(body)) ? .go(section: String(body)) : nil
     case "macrec-view":
         guard body == "list" || body == "month" else { return nil }
         return .view(month: body == "month")
@@ -119,6 +152,16 @@ func webEvent(_ url: URL) -> WebEvent? {
             .queryItems?.first { $0.name == "q" }?.value ?? ""
         return .find(query: q)
     case "macrec-export": return body.isEmpty ? nil : .export(rowKey: String(body))
+    // 한 회의가 가진 문서는 요약과 트랜스크립트 둘이다. 표에 있는 둘만 받는다 — 옛 페이지가
+    // 남긴 주소가 아무 일도 안 하는 링크로 남지 않게.
+    case "macrec-doc":
+        return docTabIds.contains(String(body)) ? .doc(tab: String(body)) : nil
+    // 상태 줄의 행동. 어떤 id가 유효한지는 지금 화면에 있는 줄이 정하므로(같은 행동이라도 어느
+    // 설정 창을 열지는 줄마다 다르다) 여기서는 모양만 거른다.
+    case "macrec-act": return body.isEmpty ? nil : .act(id: String(body))
+    // 체크박스는 렌더러가 직접 만든 주소다(WebDetail). 창이 이걸 안 받으면 요약의 할 일 목록이
+    // 눌러도 아무 일 없는 장식이 된다 — 실제로 그런 상태로 있었다.
+    case "macrec-check": return macrecCheckLine(url).map { .checkbox(line: $0) }
     // 삭제는 두 주소로 나뉜다. 하나는 확인을 띄우고, 하나는 확인을 거친 뒤에만 나온다.
     // 한 주소로 합치면 "정말?"을 건너뛴 삭제가 언제든 가능해진다.
     case "macrec-delete-ask": return body.isEmpty ? nil : .confirmDelete(rowKey: String(body))

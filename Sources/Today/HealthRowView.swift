@@ -12,15 +12,20 @@ func healthLevelColor(_ level: HealthLevel) -> NSColor {
 }
 
 /// The button label for a health action — one mapping for every surface (the selector differs).
-func healthActionTitle(_ action: HealthAction) -> String? {
+func healthActionTitle(_ action: HealthAction) -> String? { healthActionChip(action)?.title }
+
+/// 상태 줄의 행동을 화면이 쓸 수 있는 형태로. `id`는 웹 페이지가 돌려보내는 주소이고 `title`은
+/// 버튼 글자다. 한 함수가 둘 다 내므로 "버튼은 보이는데 눌러도 아무 데도 안 가는" 행동이 생길 수
+/// 없다 — 이 앱에서 반복된 결함이 정확히 그것이다.
+func healthActionChip(_ action: HealthAction) -> (id: String, title: String)? {
     switch action {
     case .none: return nil
-    case .grantPermissions: return "Grant…"
-    case .openSettings: return "Settings…"
-    case .retrySummary: return "Retry"
-    case .testCapture: return "Test…"
-    case .showLog: return "Open log"
-    case .openNotificationSettings: return "Settings…"
+    case .grantPermissions: return ("grant", "Grant…")
+    case .openSettings: return ("settings", "Settings…")
+    case .retrySummary: return ("retry", "Retry")
+    case .testCapture: return ("test", "Test…")
+    case .showLog: return ("log", "Open log")
+    case .openNotificationSettings: return ("notifications", "Settings…")
     }
 }
 

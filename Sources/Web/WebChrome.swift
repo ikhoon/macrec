@@ -58,7 +58,10 @@ enum WebChrome {
     .seg a.on{background:var(--sigbg);color:var(--sig);font-weight:600}
     /* 칩은 세그먼트와 다르게 생겨야 한다 — 하나짜리 스위치지 배타 선택이 아니다 */
     .chip{font-size:12px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);
-          color:var(--dim);cursor:default;margin-left:auto}
+          color:var(--dim);cursor:default}
+    /* 오른쪽 끝으로 미는 것은 그 줄의 첫 칩 하나뿐이다. `.chip` 자체에 margin-left:auto를 두었더니
+       한 줄에 칩이 여럿일 때 서로를 화면 양끝으로 밀어냈다 — 내보내기와 삭제가 두 뼘 떨어져 있었다. */
+    .lhead .chip{margin-left:auto}
     .chip:hover{border-color:#3E3E46;color:var(--tm)}
     .chip.on{background:var(--sigbg);border-color:var(--sigbg);color:var(--sig);font-weight:600}
     .srow{display:flex;align-items:center;gap:6px;padding:9px 15px 0}
@@ -128,6 +131,9 @@ enum WebChrome {
     .say .who{font-weight:650;font-size:12px;color:var(--tm)}
     .say.now{background:var(--sel);border-left-color:var(--sig)}
     .say.now .ts{color:var(--sig)} .say.now .tx{color:var(--tx)}
+    /* 아직 끝나지 않은 줄. 말이 끝나면 같은 자리에서 또렷해진다 — 새 줄이 아래에서 솟지 않는다 */
+    .say.wip .tx{color:var(--dim)}
+    .say .tr{grid-column:3;color:var(--tm);font-size:12px;margin-top:2px}
     .blank{display:flex;height:100%;align-items:center;justify-content:center;color:var(--dim);font-size:13px}
 
     /* ---- 다이제스트: 테두리로 나누지 않고 여백으로 묶는다 ---- */
@@ -154,6 +160,8 @@ enum WebChrome {
 
     /* ---- 문서 머리의 행동 ---- */
     .dact{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin:-14px 0 18px}
+    /* 문서 전환은 왼쪽 끝, 내보내기·삭제는 오른쪽 끝. 무엇을 보는지와 무엇을 하는지는 다른 일이다 */
+    .docseg{margin-right:auto}
     .dact.warn{justify-content:flex-start;background:#241C1C;border:1px solid #3A2A2A;
                border-radius:9px;padding:11px 13px;margin:0 0 20px}
     .dwarn{font-size:12.5px;color:var(--tm);margin-right:auto}
@@ -181,12 +189,27 @@ enum WebChrome {
     .mmore:hover{color:var(--tm)}
 
     /* ---- 상태 / 라이브 ---- */
-    .sbody{padding:34px 34px 60px}
+    /* 읽는 폭을 정한다. 1900px짜리 줄은 왼쪽 끝의 제목과 오른쪽 끝의 버튼이 서로 남남이 된다 —
+       눈이 그 사이를 건너야 해서 어느 버튼이 어느 줄 것인지 매번 다시 찾게 된다. */
+    .sbody{padding:34px 34px 60px;max-width:900px}
+    /* 그룹 사이는 벌리고, 첫 그룹은 밴드 바로 아래 붙인다 — 앞 줄의 설명과 다음 그룹 이름이
+       붙어 있으면 그 설명이 다음 그룹의 것으로 읽힌다. */
+    .sbody .dlab{margin-top:32px}
+    .sbody .dlab:first-child{margin-top:0}
     .hero{display:flex;gap:12px;align-items:flex-start;margin-top:6px}
     .hero .hb b{font-size:19px;font-weight:640;color:var(--tx);display:block;letter-spacing:-.01em}
     .hrow{display:flex;gap:12px;align-items:flex-start;padding:9px 0}
+    /* 행동 버튼은 그 줄의 오른쪽 끝, 줄 높이 가운데에 */
+    .hact{flex:none;align-self:center;margin-left:auto}
     .hb b{font-size:13.5px;font-weight:600;color:var(--tx);display:block}
     .hb span{font-size:12.5px;color:var(--tm);display:block;margin-top:1px;max-width:64ch}
+    /* 보기 옵션 한 줄: 왼쪽은 무엇인지, 오른쪽은 고르는 곳 */
+    .orow{display:flex;gap:24px;align-items:center;padding:14px 0;border-bottom:1px solid #212127}
+    .orow:last-child{border-bottom:0}
+    .ob{min-width:0;flex:1}
+    .ob b{font-size:13.5px;font-weight:600;color:var(--tx);display:block}
+    .ob span{font-size:12.5px;color:var(--dim);display:block;margin-top:2px}
+    .orow .seg{flex:none;align-self:center}
     .m{width:16px;height:16px;border-radius:50%;flex:none;margin-top:2px;display:flex;
        align-items:center;justify-content:center;font:600 11px/1 -apple-system,sans-serif}
     .m.big{width:20px;height:20px;font-size:13px;margin-top:3px}
@@ -200,13 +223,6 @@ enum WebChrome {
     .lbar .chip{margin-left:auto}
     .lempty{padding:80px 34px;text-align:center;color:var(--dim);font-size:13px}
     .lbody{padding:26px 34px 60px}
-
-    .raw{margin-top:34px;padding-top:24px;border-top:1px solid #2A2A30}
-    .raw summary{list-style:none;cursor:default}
-    .raw summary::-webkit-details-marker{display:none}
-    .raw summary .dlab{border:0;padding:0;margin:0}
-    .raw summary::before{content:"▸ ";color:#8E8E99;font-size:10px}
-    .raw[open] summary::before{content:"▾ "}
 
     /* ---- 하루의 흐름 (접었다 펴는 세로 타임라인) ---- */
     .flow{margin:38px 34px 0;padding-top:26px;border-top:1px solid #232327}
@@ -299,6 +315,8 @@ enum WebChrome {
         } ?? ""
         let foot = """
         <div class="railfoot">\(dot)
+          <a class="nav\(section == "view" ? " on" : "")" href="macrec-go:view" title="보기"
+             aria-label="보기">\(icon.gear)</a>
           <a class="nav\(section == "status" ? " on" : "")" href="macrec-go:status" title="상태"
              aria-label="상태">\(icon.pulse)</a>
         </div>
@@ -364,6 +382,8 @@ enum WebChrome {
         static let meeting = #"<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 14.5 5v5A1.5 1.5 0 0 1 13 11.5H7l-3.5 3V5Z"/></svg>"#
         /// 오디오뿐 — 파형.
         static let audio = #"<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5v3M6 5v8M9 6.5v5M12 4.5v9M15 7.5v3"/></svg>"#
+        /// 보기 — 슬라이더 둘. 톱니는 "설정 전체"를 뜻해서 macOS 설정 창과 헷갈린다.
+        static let gear = #"<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 6h6M12.5 6h2.5M3 12h2.5M9 12h6"/><circle cx="10.75" cy="6" r="1.75"/><circle cx="7.25" cy="12" r="1.75"/></svg>"#
         static let cal = #"<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2.5" y="3.5" width="13" height="11" rx="1.8"/><path d="M2.5 7h13M6.5 2.5v2M11.5 2.5v2"/></svg>"#
     }
 }
@@ -388,11 +408,10 @@ extension WebChrome {
         for day in days {
             out += "<div class=\"day\">" + esc(dayHeadline(day.day, today: today, yesterday: yesterday)) + "</div>"
             for (i, e) in day.entries.enumerated() {
-                let spec = libraryRowSpec(e)
                 let key = rowKey(day: day.day, index: i)
                 let on = selectedKey == key ? " on" : ""
                 let name = e.kind == .digest ? "일간 다이제스트" : (e.title ?? "(제목 없음)")
-                out += "<a class=\"row\(on)\" href=\"macrec-open:\(esc(key))\" title=\"\(esc(spec.text))\">"
+                out += "<a class=\"row\(on)\" href=\"macrec-open:\(esc(key))\" title=\"\(esc(libraryRowText(e)))\">"
                     + kindIcon(e.kind) + rowTime(e.time) + "<span class=\"n\">\(esc(name))"
                     + (snippets[e.url].map { "<i class=\"sn\">\(esc($0))</i>" } ?? "")
                     + "</span></a>"
@@ -415,42 +434,49 @@ extension WebChrome {
     /// A fixed 34pt strip at the top of every column is the window's drag region — the title bar is
     /// hidden, so without it the window cannot be moved by its own chrome. It lives in the CSS padding
     /// of .rail/.lhead/.doc rather than as a spacer element, which HTML has no reason to carry.
-    static func page(rail railHTML: String, list listHTML: String, doc docHTML: String) -> String {
+    static func page(sheet: String = css, rail railHTML: String, list listHTML: String, doc docHTML: String) -> String {
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
             + "<meta name=\"color-scheme\" content=\"dark\">"
-            + "<style>\(css)</style>\n"
+            + "<style>\(sheet)</style>\n"
             + railHTML
             + "<section class=\"list\">\(listHTML)</section>"
             + "<main class=\"doc\">\(docHTML)</main>"
     }
 
     /// The whole window for a Library selection. `body` is already-rendered document HTML.
+    /// 목록 밀도 = 한 줄의 위아래 여백. 값은 표에 있고 코드에는 해석하는 길 하나뿐이다.
+    static let listDensityPadding = ["roomy": "14px", "normal": "9px", "tight": "5px"]
+
     static func libraryPage(section: String = "library", days: [LibraryDay], selectedKey: String?, body: String?,
                             today: String, yesterday: String,
                             capture: (title: String, level: String)?,
                             monthMode: Bool = false, digestOnly: Bool = false,
                             query: String = "", snippets: [URL: String] = [:],
-                            monthGrid: String? = nil) -> String
+                            monthGrid: String? = nil, density: String = "normal") -> String
     {
         let doc = body ?? "<div class=\"blank\">왼쪽에서 하나 고르세요.</div>"
+        // 목록 밀도는 표에서 온다. 모르는 값이면 보통 — 저장된 문자열을 그대로 CSS에 꽂으면
+        // 아무 규칙도 안 걸린 화면이 조용히 나온다.
+        let pad = listDensityPadding[density] ?? listDensityPadding["normal"]!
+        let sheet = css + "\n.row{padding-top:\(pad);padding-bottom:\(pad)}"
         // 월 모드에서는 목록 컬럼을 그리드가 대신한다. 좁은 컬럼에 달력을 우겨넣으면 칩이 전부
         // 잘려서 아무것도 못 읽는다.
         if section == "library", let grid = monthGrid {
             return "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
                 + "<meta name=\"color-scheme\" content=\"dark\">"
-                + "<style>\(css)\nbody{grid-template-columns:60px 1fr}</style>\n"
+                + "<style>\(sheet)\nbody{grid-template-columns:60px 1fr}</style>\n"
                 + rail(section: "library", capture: capture)
                 + "<main class=\"doc\">\(listHeader(monthMode: true, digestOnly: digestOnly, query: query))\(grid)</main>"
         }
-        // 목록 컬럼은 라이브러리의 것이다. Status/Live에서는 내려가고 본문이 그 폭까지 쓴다.
+        // 목록 컬럼은 라이브러리의 것이다. Status/Live/보기에서는 내려가고 본문이 그 폭까지 쓴다.
         guard section == "library" else {
             return "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
                 + "<meta name=\"color-scheme\" content=\"dark\">"
-                + "<style>\(css)\nbody{grid-template-columns:60px 1fr}</style>\n"
+                + "<style>\(sheet)\nbody{grid-template-columns:60px 1fr}</style>\n"
                 + rail(section: section, capture: capture)
                 + "<main class=\"doc\">\(doc)</main>"
         }
-        return page(rail: rail(section: "library", capture: capture),
+        return page(sheet: sheet, rail: rail(section: "library", capture: capture),
                     list: listHeader(monthMode: monthMode, digestOnly: digestOnly, query: query)
                         + listRows(days, selectedKey: selectedKey, today: today, yesterday: yesterday,
                                    snippets: snippets),

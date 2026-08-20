@@ -244,9 +244,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         menu.addItem(item("Settings…", #selector(openSettings), ",", symbol: "gearshape"))
         menu.addItem(item("Status…", #selector(openToday), "d", symbol: "heart.text.square"))
         menu.addItem(item("Library…", #selector(openLibrary), "l", symbol: "books.vertical"))
-        // 새 웹 창은 아직 나란히 둔다. 기존 창을 지우기 전에 실제로 써 보고 못 하는 일이 없는지
-        // 확인해야 하고, 그때까지 둘 다 열려 있어야 비교가 된다.
-        menu.addItem(item("Library (new)…", #selector(openWebLibrary), "L", symbol: "sparkles"))
         menu.addItem(item("Open transcripts folder", #selector(openTranscripts), "o", symbol: "folder"))
         menu.addItem(item("Show log", #selector(showLog), symbol: "text.alignleft"))
         menu.addItem(.separator())
@@ -329,7 +326,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         case .reveal(let path):
             // Show the summary IN-APP (Library renders the markdown) rather than bouncing to Finder —
             // the user reaches for the note, not the file (user request).
-            LibraryWindow.shared.show(selecting: URL(fileURLWithPath: path))
+            WebWindow.shared.show(selecting: URL(fileURLWithPath: path))
         case .explain(let file, let reason):
             NSApp.activate(ignoringOtherApps: true)
             let a = NSAlert()
@@ -430,7 +427,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 self?.lastSavedLine.title = "✓ \(msg)"; self?.lastSavedLine.isHidden = false
                 if self?.paused == false { self?.statusLine.title = "● Recording · mic + system audio" }
                 self?.pushFlushOutcomeIfNeeded(msg)
-                LibraryWindow.shared.noteLibraryChanged()   // a new file just landed — refresh the open library
+                WebWindow.shared.noteLibraryChanged()        // a new file just landed — refresh the open library
                 TodayWindow.shared.noteChanged()             // the Today counts changed
             }
         }
@@ -474,8 +471,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
     }
 
-    @objc private func openLibrary() { LibraryWindow.shared.show() }
-    @objc private func openWebLibrary() { WebWindow.shared.show() }
+    @objc private func openLibrary() { WebWindow.shared.show() }
 
     @objc private func openToday() {
         let t = TodayWindow.shared
@@ -909,10 +905,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// Wire the main window's Status pane to the same sample + actions the Status window uses.
     private func wireMainWindowHealth() {
-        LibraryWindow.shared.healthSample = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
-        // 새 웹 창도 같은 샘플과 같은 스캔을 쓴다 — 두 창이 서로 다른 라이브러리를 보면 안 된다.
         WebWindow.shared.healthSample = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
-        WebWindow.shared.scanForWindow = { LibraryWindow.shared.scanReal() }
+        WebWindow.shared.scanForWindow = { scanRealLibrary() }
         WebWindow.shared.wireLibrary()
         // 라이브 세션은 macOS 26 전용이라 창이 그 타입을 알지 않는다. 못 켜는 OS에서는 두 값이
         // nil로 남고, 화면은 "켜기" 버튼 대신 아무것도 그리지 않는다.
@@ -920,7 +914,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             WebWindow.shared.liveIsActive = { LiveCaptions.shared.active }
             WebWindow.shared.onToggleLive = { _ in LiveCaptions.shared.toggle() }
         }
-        LibraryWindow.shared.onHealthAction = { [weak self] action in
+        WebWindow.shared.onHealthAction = { [weak self] action in
             guard let self else { return }
             switch action {
             case .grantPermissions: grantPermissions()

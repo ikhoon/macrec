@@ -287,7 +287,9 @@ extension WebChrome {
 extension WebChrome {
     /// 문서 위의 행동 줄. 삭제는 확인을 기다리는 동안에만 "지웁니다"가 존재한다 — 확인을 거치지
     /// 않은 삭제 버튼은 화면에 아예 없으므로, 실수로 누를 버튼 자체가 없다.
-    static func docActions(rowKey: String, canExport: Bool, pendingDelete: Bool) -> String {
+    static func docActions(rowKey: String, canExport: Bool, pendingDelete: Bool,
+                           tabs: [ViewChoice] = [], currentTab: String = "") -> String
+    {
         if pendingDelete {
             return """
             <div class="dact warn">
@@ -300,10 +302,23 @@ extension WebChrome {
         let export = canExport
             ? "<a class=\"chip\" href=\"macrec-export:\(esc(rowKey))\">내보내기</a>" : ""
         return """
-        <div class="dact">\(export)
+        <div class="dact">\(docSwitch(tabs: tabs, current: currentTab))\(export)
           <a class="chip" href="macrec-delete-ask:\(esc(rowKey))">삭제…</a>
         </div>
         """
+    }
+
+    /// 요약과 트랜스크립트를 오가는 세그먼트. 하나뿐이면 그리지 않는다 — 고를 것이 없는데
+    /// 세그먼트를 그리면 "다른 문서가 있는데 왜 안 열리지"로 읽힌다.
+    ///
+    /// 전에는 요약을 본문으로 쓰고 트랜스크립트를 문서 맨 아래 `<details>`로 접어 두었다. 요약이
+    /// 긴 회의에서는 그 접힌 줄이 화면 밖에 있어서, 실제로는 "요약만 보이는" 창이었다.
+    static func docSwitch(tabs: [ViewChoice], current: String) -> String {
+        guard tabs.count > 1 else { return "" }
+        let items = tabs.map { t in
+            "<a class=\"\(t.id == current ? "on" : "")\" href=\"macrec-doc:\(esc(t.id))\">\(esc(t.label))</a>"
+        }.joined()
+        return "<span class=\"seg docseg\">\(items)</span>"
     }
 }
 
@@ -318,19 +333,31 @@ extension WebChrome {
             if groups.last?.0 == r.group { groups[groups.count - 1].1.append(r) } else { groups.append((r.group, [r])) }
         }
         let cards = groups.map { name, rs in
-            "<div class=\"dlab\">\(esc(name.uppercased()))</div>"
-                + rs.map { r in
-                    "<div class=\"hrow\">\(mark(r.level))<div class=\"hb\"><b>\(esc(r.title))</b>"
-                        + "<span>\(esc(r.detail))</span></div></div>"
-                }.joined()
+            "<div class=\"dlab\">\(esc(name.uppercased()))</div>" + rs.map(healthRow).joined()
         }.joined()
         return """
         <div class="dg"><div class="dband">
           <div class="eyebrow">상태</div>
           <div class="hero">\(mark(hero.level, big: true))<div class="hb">
-            <b>\(esc(hero.headline))</b><span>\(esc(hero.detail))</span></div></div>
+            <b>\(esc(hero.headline))</b><span>\(esc(hero.detail))</span></div>\(actionChip(hero.action))</div>
         </div><div class="sbody">\(cards)</div></div>
         """
+    }
+
+    /// 한 줄 = 표시 + 제목/설명 + (행동이 있으면) 버튼 하나.
+    ///
+    /// 빨강·노랑 줄은 사용자가 손쓸 수 있어야 한다. 예전 웹 상태 화면은 줄만 그리고 버튼이
+    /// 없어서, "권한 없음"을 읽고도 이 창에서는 아무것도 못 했다.
+    private static func healthRow(_ r: HealthRow) -> String {
+        "<div class=\"hrow\">\(mark(r.level))<div class=\"hb\"><b>\(esc(r.title))</b>"
+            + "<span>\(esc(r.detail))</span></div>\(actionChip(r.action))</div>"
+    }
+
+    /// 행동이 없는 줄은 버튼도 없다 — 눌러도 아무 일 없는 버튼을 그리지 않는 유일한 방법은
+    /// 그리지 않는 것이다. 글자와 주소가 같은 함수에서 나온다(healthActionChip).
+    private static func actionChip(_ action: HealthAction) -> String {
+        guard let c = healthActionChip(action) else { return "" }
+        return "<a class=\"chip hact\" href=\"macrec-act:\(esc(c.id))\">\(esc(c.title))</a>"
     }
 
     private static func mark(_ level: HealthLevel, big: Bool = false) -> String {
@@ -339,6 +366,54 @@ extension WebChrome {
         let glyph = level == .ok ? "" : (level == .warn ? "!" : "×")
         return "<span class=\"\(cls)\(big ? " big" : "")\">\(glyph)</span>"
     }
+
+    /// 보기. 옵션 표 한 줄이 화면 한 줄이 된다 — 표에 없는 것은 그릴 수 없고, 그린 것은 반드시
+    /// 눌린다. 이 앱에서 반복된 "눌러도 아무 일 없는 컨트롤"을 구조로 막는 자리다.
+    ///
+    /// `saved`는 저장된 값을 키로 돌려주는 함수다. UserDefaults를 여기서 직접 읽으면 이 함수가
+    /// 순수하지 않게 되고, 스냅샷과 셀프테스트가 사용자의 실제 설정에 따라 다른 그림을 낸다.
+    static func viewOptionsHTML(saved: (String) -> String?) -> String {
+        let rows = viewOptions.map { o in
+            let segs = viewSegments(o, saved: saved(o.key)).map { seg in
+                "<a class=\"\(seg.on ? "on" : "")\" href=\"\(seg.href)\">\(esc(seg.choice.label))</a>"
+            }.joined()
+            return """
+            <div class="orow"><div class="ob"><b>\(esc(o.label))</b><span>\(esc(o.hint))</span></div>
+              <span class="seg">\(segs)</span></div>
+            """
+        }.joined()
+        return """
+        <div class="dg"><div class="dband">
+          <div class="eyebrow">보기</div>
+          <div class="hero"><div class="hb"><b>이 창을 내 쪽으로 맞춥니다</b>
+            <span>고른 값은 바로 적용되고 다음에 열 때도 그대로입니다.</span></div></div>
+        </div><div class="sbody"><div class="dlab">이 창</div>\(rows)</div></div>
+        """
+    }
+
+    /// 오버레이가 그리는 줄을 그대로 받아 창의 라이브 화면으로. 오버레이가 이미 만든 문자열이
+    /// 아니라 줄 데이터를 받는다 — 렌더된 글자를 되받아 다시 쪼개면 오버레이의 글꼴·자막 설정이
+    /// 이 창의 줄 나눔을 바꾸는 이상한 결합이 생긴다.
+    ///
+    /// 아직 끝나지 않은 줄(`inProgress`)은 흐리게. 말이 끝나면 같은 자리에서 또렷해진다.
+    static func liveLinesHTML(_ lines: [(speaker: String, text: String, translated: String?,
+                                         time: Date, mine: Bool, inProgress: Bool)]) -> String
+    {
+        lines.map { l in
+            let body = l.translated.map {
+                "<span class=\"tx\">\(esc(l.text))</span><span class=\"tr\">\(esc($0))</span>"
+            } ?? "<span class=\"tx\">\(esc(l.text))</span>"
+            return "<div class=\"say\(l.inProgress ? " wip" : "")\">"
+                + "<span class=\"ts\">\(esc(liveStamp.string(from: l.time)))</span>"
+                + "<span class=\"who\">\(esc(l.speaker))</span>\(body)</div>"
+        }.joined()
+    }
+
+    private static let liveStamp: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "HH:mm:ss"
+        return f
+    }()
 
     /// 라이브. 세션이 없을 때가 기본 상태이므로, 그 화면이 안내문 한 덩어리가 아니라 한 줄과
     /// 버튼 하나여야 한다.

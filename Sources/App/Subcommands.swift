@@ -127,8 +127,9 @@ func runSettingsSnapshotSubcommand(_ args: [String]) -> Never {
     exit(files.isEmpty ? 1 : 0)
 }
 
-/// The snapshot fixture document — exercises the whole markdown subset. Shared by
-/// library-snapshot and webview-spike so both render the SAME content.
+/// The snapshot fixture documents — between them they exercise the whole markdown subset.
+/// `md` is a transcript (stamped lines, tables, a raw block); `summaryMD` is what the runner writes
+/// beside it, so the doc switch has two real documents to swap between.
 enum SnapshotFixture {
     static let md = """
 # project kickoff
@@ -164,137 +165,31 @@ enum SnapshotFixture {
 raw block: -::~:~:: pasted calendar art must stay verbatim ::~:~::-
 ```
 """
-}
 
-/// library-snapshot <dir> — render the Library window over FIXTURE data to a PNG. Fixture-only on
-/// purpose: a snapshot must never leak real meeting names, and the harness must not read the
-/// user's vault.
-@MainActor
-func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
-    let dir = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/macrec-library-shots")
-    // Each day's entries in the SHIPPED list order (digest first, earliest→latest). The raw fixture
-    // stays newest-first so the many index-addressed unit tests keep their positions, but the eyeball
-    // snapshot must render exactly the order the real scan produces — else the PNG shows the opposite
-    // order from what ships, for the very dimension a change may be altering (review finding).
-    let sortedFixture = libraryFixtureDays().map { LibraryDay(day: $0.day, entries: librarySortedEntries($0.entries)) }
-    let app = NSApplication.shared
-    app.setActivationPolicy(.accessory)
-    // The fixture entries all point at these files — give the preview pane something to
-    // show that exercises the whole markdown subset, and a real (generated) wav so the
-    // player bar proves its wiring with an actual duration.
-    let fixtureMD = SnapshotFixture.md
-    try? fixtureMD.write(toFile: "/tmp/library-fixture.md", atomically: true, encoding: .utf8)
-    if let w = try? SourceWriter(url: URL(fileURLWithPath: "/tmp/library-fixture.wav")),
-       let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
-       let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 16000) {
-        buf.frameLength = 16000
-        for i in 0..<16000 { buf.floatChannelData![0][i] = sinf(Float(i) * 0.13) * 0.2 }
-        w.append(buf)   // 1 s tone → the clock should read 0:00 / 0:01
-    }
-    // Built-in summary mode (in the throwaway test store): the Re-run summary button must
-    // be laid out in the shot — hidden-by-prefs would leave the new control unseen forever.
-    Pref.d.set("summary", forKey: Pref.postProcessMode)
-    LibraryWindow.shared.loadFixtureForTest(sortedFixture)
-    LibraryWindow.shared.primePlayerForTest()
-    // Show the TRANSCRIPT view (not the default summary): the stamped lines render their
-    // macrec-seek links there, and the PNG must show them.
-    LibraryWindow.shared.pickDocForTest(1)
-    // BOTH appearances (dark and light must each be looked at); a missing mode FAILS — partial
-    // output would read as "covered both" when it didn't. Daily-scope shots ride the same loop.
-    // A DISTINCT-file fixture for the content-search shot: "rollout" appears in only ONE body, so
-    // exactly that row surfaces with its snippet (the shared-URL main fixture would over-match every
-    // row and pick the wrong identity). Mock content only — no real names.
-    let sA = "/tmp/mr-search-budget.md", sB = "/tmp/mr-search-planning.md"
-    try? "# budget review\n\nWe went over the quarterly numbers and the hiring plan.".write(toFile: sA, atomically: true, encoding: .utf8)
-    try? "# planning\n\nDecision: the rollout plan was approved and scheduled for next month.".write(toFile: sB, atomically: true, encoding: .utf8)
-    let searchDays = [LibraryDay(day: "2026-03-02", entries: [
-        LibraryEntry(day: "2026-03-02", time: "10:00", title: "budget review", kind: .transcript,
-                     url: URL(fileURLWithPath: sA), summaryURL: nil, audioURL: nil),
-        LibraryEntry(day: "2026-03-02", time: "14:00", title: "planning", kind: .transcript,
-                     url: URL(fileURLWithPath: sB), summaryURL: nil, audioURL: nil),
-    ])]
+    /// 요약 — 러너가 트랜스크립트 옆에 써 두는 문서. 트랜스크립트와 생김새가 달라야 문서 전환이
+    /// 무엇을 바꾸는지 한눈에 보인다.
+    static let summaryMD = """
+# project kickoff — summary
 
-    var files: [URL] = []
-    var missing = false
-    for (mode, name) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
-        NSApp.appearance = NSAppearance(named: name)
-        let main = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode))
-        LibraryWindow.shared.setScopeForTest(1)
-        // The scope filter clears the selection — re-select so the Daily shot shows a digest.
-        if let digest = sortedFixture.flatMap(\.entries).first(where: { $0.kind == .digest }) {
-            LibraryWindow.shared.selectForTest(digest)
-        }
-        let daily = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("daily"))
-        LibraryWindow.shared.setScopeForTest(0)
-        // The Daily scope filtered the selected transcript out and CLEARED the selection — restore
-        // it, or every later shot (the other appearance) renders an empty detail pane.
-        LibraryWindow.shared.loadFixtureForTest(sortedFixture)
-        LibraryWindow.shared.pickDocForTest(1)
-        // The restore must leave a RENDERED detail — URL-exists alone would pass an empty pane.
-        if !LibraryWindow.shared.docSurfaceIsWebForTest { missing = true }
-        // The Live + Status sections, same both-modes contract (fixture data only).
-        LibraryWindow.shared.switchSectionForTest(.live)
-        LibraryWindow.shared.liveMirror(NSAttributedString(string: "10:00:01  Me    좋은 아침입니다.\n10:00:04  Them  회의 시작할까요?\n"))
-        let live = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("live"))
-        var fix = HealthInputs()
-        fix.audioGranted = true; fix.micGranted = true; fix.calendarGranted = true
-        fix.recording = true; fix.micLevel = 0.4; fix.sysLevel = 0.3
-        fix.modelReady = true; fix.modelName = "large-v3"; fix.whisperResolved = true
-        fix.runnerResolved = true; fix.runnerName = "claude"
-        LibraryWindow.shared.healthSample = { fix }
-        LibraryWindow.shared.switchSectionForTest(.status)
-        let status = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("status"))
-        LibraryWindow.shared.healthSample = nil
-        LibraryWindow.shared.switchSectionForTest(.library)
-        // Content search: on the distinct-file fixture, expand the field and query a term that lives
-        // ONLY in the "planning" body ("rollout", not in any title) — exactly that row surfaces with its
-        // snippet, and selecting it shows its transcript. Proves full-text search + snippet + the field.
-        LibraryWindow.shared.loadFixtureForTest(searchDays)
-        LibraryWindow.shared.expandSearchForTest("rollout")
-        LibraryWindow.shared.selectForTest(searchDays[0].entries[1])   // the "planning" row (the sole match)
-        let search = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("search"))
-        LibraryWindow.shared.collapseSearchForTest()
-        LibraryWindow.shared.loadFixtureForTest(sortedFixture)   // restore full list + selection for the next mode
-        LibraryWindow.shared.pickDocForTest(1)
-        // Month mode: the Calendar.app-style grid on the LEFT, the clicked recording's doc on the RIGHT
-        // (a side panel, not a popover). Rendered at SEVERAL window sizes — a single size hid real
-        // breakage at the user's own window dimensions.
-        LibraryWindow.shared.setMonthModeForTest(true)
-        // Fill the doc pane beside the grid. Select the kickoff row (its shared-fixture file IS the kickoff
-        // note) so the header and body match in the shot; the real chip→doc wiring is covered by selftest.
-        if let kickoff = sortedFixture.flatMap(\.entries).first(where: { $0.title == "project kickoff" }) {
-            LibraryWindow.shared.selectForTest(kickoff)
-        }
-        let month = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("month"))
-        let monthWide = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("month-wide"), size: NSSize(width: 1440, height: 760))
-        let monthSmall = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("month-small"), size: NSSize(width: 720, height: 520))
-        LibraryWindow.shared.setMonthModeForTest(false)
-        // A second pass through the page pipeline, offscreen: same content, blank-gated.
-        var webShot: [URL] = []
-        var webPending = true
-        let renderer = WebSpikeRenderer()
-        renderer.render(html: WebDetail.page(SnapshotFixture.md),
-                        size: NSSize(width: 840, height: 1060), appearance: name) { img in
-            defer { webPending = false }
-            guard let img, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-                  !snapshotIsBlank(rep), let png = rep.representation(using: .png, properties: [:]) else { return }
-            let sub = dir.appendingPathComponent(mode).appendingPathComponent("summary")
-            try? FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
-            let u = sub.appendingPathComponent("library-web.png")
-            try? png.write(to: u)
-            webShot.append(u)
-        }
-        let webDeadline = Date().addingTimeInterval(10)
-        while webPending, Date() < webDeadline {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.1))
-        }
-        if [main, daily, live, status, search, month, monthWide, monthSmall, webShot].contains(where: \.isEmpty) { missing = true }
-        files += main + daily + live + status + search + month + monthWide + monthSmall + webShot
-    }
-    if missing { print("library-snapshot: FAILED (a mode's shot is missing)"); exit(1) }
-    for f in files { print(f.path) }
-    print(files.isEmpty ? "library-snapshot: FAILED (nothing rendered)" : "library-snapshot: \(files.count) shots → \(dir.path)")
-    exit(files.isEmpty ? 1 : 0)
+2026-03-02 14:00–15:00 · 60 min · 3 participants
+
+## What was decided
+
+- **Increment one ships first.** Polish moves to the following sprint; the tray menu stays as-is
+  and the desktop window is additive rather than a replacement.
+- The rollout lands **Thursday**, gated on the schema review coming back clean.
+
+## Open questions
+
+- Who owns the migration once increment one is out?
+- Does the follow-up meeting need the whole group, or just the two owners?
+
+## Action items
+
+- [ ] draft the rollout plan — alex
+- [x] book the follow-up — sam
+- [ ] request the schema review — me
+"""
 }
 
 /// today-snapshot <dir> — render the Today dashboard over FIXTURE health rows (a mix of ok/warn/bad
@@ -513,16 +408,46 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     try? dhtml.write(to: dir.appendingPathComponent("digest.html"), atomically: true, encoding: .utf8)
     var pending = 0, saved = 0, failed = false
     var keep: [WebSpikeRenderer] = []
+    // 빈 라이브러리 — 실제 사용자가 처음 보는 화면이다. 픽스처만 렌더하면 이 화면을 영원히
+    // 안 보게 된다.
+    let empty = WebChrome.libraryPage(days: [], selectedKey: nil, body: nil,
+                                      today: "2026-08-14", yesterday: "2026-08-13",
+                                      capture: ("녹음 중 · 마이크 40%", "ok"))
     let month = WebChrome.libraryPage(days: days, selectedKey: nil, body: nil,
                                       today: "2026-03-02", yesterday: "2026-03-01",
                                       capture: ("녹음 중 · 마이크 40%", "ok"),
                                       monthGrid: WebChrome.monthHTML(
                                           month: "2026-03", entriesByDay: entriesByDayMap(days),
                                           today: "2026-03-02", selectedKey: nil))
-    for (label, size, page) in [("month", NSSize(width: 1320, height: 900), month),
+    // 보기 — 옵션 표가 실제로 화면이 된 자리. 표만 늘리고 화면을 안 붙였던 것을 여기서 눈으로 본다.
+    let viewPage = WebChrome.libraryPage(section: "view", days: [], selectedKey: nil,
+                                         body: WebChrome.viewOptionsHTML { _ in nil },
+                                         today: "2026-03-02", yesterday: "2026-03-01",
+                                         capture: ("녹음 중 · 마이크 40%", "ok"))
+    // 상태 — 아무 권한도 없는 최악의 상태. 빨간 줄마다 버튼이 붙어 있어야 한다.
+    let badRows = todayHealth(HealthInputs())
+    let statusPage = WebChrome.libraryPage(section: "status", days: [], selectedKey: nil,
+                                           body: WebChrome.statusHTML(badRows, hero: healthHero(badRows)),
+                                           today: "2026-03-02", yesterday: "2026-03-01",
+                                           capture: ("녹음 안 함", "bad"))
+    // 요약이 있는 회의 — 문서 전환 세그먼트가 붙은 화면. 사용자가 "요약만 보인다"고 한 자리다.
+    let sumKey = WebChrome.rowKey(day: days[0].day, index: 1)
+    let sumPage = WebChrome.libraryPage(days: days, selectedKey: sumKey,
+                                        body: WebChrome.docActions(rowKey: sumKey, canExport: true,
+                                                                   pendingDelete: false,
+                                                                   tabs: docTabs, currentTab: "summary")
+                                            + WebDetail.renderBody(SnapshotFixture.summaryMD,
+                                                                   baseURL: URL(fileURLWithPath: "/tmp/s.md")),
+                                        today: "2026-03-02", yesterday: "2026-03-01",
+                                        capture: ("녹음 중 · 마이크 40%", "ok"))
+    for (label, size, page) in [("empty", NSSize(width: 1320, height: 860), empty),
+                                ("month", NSSize(width: 1320, height: 900), month),
                                 ("default", NSSize(width: 1320, height: 860), html),
                                 ("small", NSSize(width: 900, height: 560), html),
-                                ("digest", NSSize(width: 1320, height: 900), dhtml)]
+                                ("digest", NSSize(width: 1320, height: 900), dhtml),
+                                ("view", NSSize(width: 1320, height: 860), viewPage),
+                                ("status", NSSize(width: 1320, height: 860), statusPage),
+                                ("summary", NSSize(width: 1320, height: 900), sumPage)]
     {
         pending += 1
         let r = WebSpikeRenderer()
@@ -606,17 +531,28 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     let key = WebChrome.rowKey(day: days[0].day, index: 1)
     let actPage = WebChrome.libraryPage(days: days, selectedKey: key,
                                         body: WebChrome.docActions(rowKey: key, canExport: true,
-                                                                   pendingDelete: false) + "<p>본문</p>",
+                                                                   pendingDelete: false,
+                                                                   tabs: docTabs, currentTab: "summary")
+                                            + "<p>본문</p>",
                                         today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
     let askPage = WebChrome.libraryPage(days: days, selectedKey: key,
                                         body: WebChrome.docActions(rowKey: key, canExport: true,
                                                                    pendingDelete: true) + "<p>본문</p>",
                                         today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
     let probe6 = ClickProbe()
-    probe6.run(html: actPage, targets: [("내보내기", ".dact .chip"), ("삭제 묻기", ".dact .chip:last-child")])
+    probe6.run(html: actPage, targets: [("내보내기", ".dact .chip"), ("삭제 묻기", ".dact .chip:last-child"),
+                                        ("문서 전환", ".docseg a:last-child")])
     let probe7 = ClickProbe()
     probe7.run(html: askPage, targets: [("지웁니다", ".chip.danger"), ("그만두기", ".dact.warn .chip:last-child")])
-    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7].contains { $0.failed } ? 1 : 0)
+    // 보기 화면. 옵션 표가 그린 세그먼트가 실제로 저장 이벤트를 만드는지 — 표만 늘리고 화면을
+    // 안 붙였던 것이 이번에 잡힌 결함이라, 반대쪽(화면만 있고 안 눌리는 것)도 여기서 막는다.
+    let viewPage = WebChrome.libraryPage(section: "view", days: [], selectedKey: nil,
+                                         body: WebChrome.viewOptionsHTML { _ in nil },
+                                         today: "", yesterday: "", capture: nil)
+    let probe8 = ClickProbe()
+    probe8.run(html: viewPage, targets: [("보기 옵션", ".orow .seg a:not(.on)"),
+                                         ("레일 → 보기", ".nav[href=\"macrec-go:view\"]")])
+    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7, probe8].contains { $0.failed } ? 1 : 0)
 }
 
 /// 오프스크린 웹뷰 + 델리게이트. 창을 띄우지 않고도 네비게이션 정책까지 실제로 탄다.

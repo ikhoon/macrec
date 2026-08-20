@@ -22,10 +22,20 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     /// 라이브러리 스캔과 상태 표시는 앱이 넣어준다 — 창이 파일 시스템을 직접 알 이유가 없다.
     var scanForWindow: () -> [LibraryDay] = { [] }
     var healthSample: (() -> HealthInputs)?
+    /// 상태 줄의 버튼이 실제로 하는 일. 앱이 넣어준다 — 권한 창을 띄우고 설정을 여는 것은 창이
+    /// 아니라 앱의 일이다.
+    var onHealthAction: ((HealthAction) -> Void)?
     /// 라이브 세션은 macOS 26 전용이라 창이 그 타입을 알지 않는다 — 앱이 넣어준다.
     var liveIsActive: (() -> Bool)?
     var onToggleLive: ((Bool) -> Void)?
-    var liveLinesHTML: (() -> String)?
+    /// 오버레이가 마지막으로 그린 줄들. 세션이 끝나면 비운다 — 다음에 라이브를 열었을 때 죽은
+    /// 세션의 자막이 되살아나면 안 된다.
+    private var liveLines: [(speaker: String, text: String, translated: String?,
+                             time: Date, mine: Bool, inProgress: Bool)] = []
+    /// 마지막으로 그린 선택. 사용자가 줄을 눌러 자리가 바뀐 것인지, 목록이 밑에서 바뀐 것인지를
+    /// 이 둘의 차이로 안다.
+    private var builtKey: String?
+    private var builtAnchor: LibraryAnchor?
     private var player: AVAudioPlayer?
     private var playTimer: Timer?
 
@@ -39,6 +49,71 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     }
 
     func closeWindow() { window?.performClose(nil) }
+
+    /// 파일 하나를 지목해 연다 — 트레이의 "요약 준비됨" 줄이 앱 안으로 들어오는 길.
+    /// 못 찾으면 보던 자리를 그대로 두고 창만 앞으로 낸다. 알림 하나가 사용자가 읽던 문서를
+    /// 밀어내는 일은 없어야 한다.
+    func show(selecting target: URL) {
+        if let hit = libraryEntryToSelect(days: scanForWindow(), target: target) {
+            state.section = "library"
+            state.selectedKey = WebChrome.rowKey(day: hit.day, index: hit.index)
+            // 요약을 지목했으면 요약을 연다 — 알림이 가리킨 문서와 열리는 문서가 다르면 그
+            // 알림은 거짓말이 된다.
+            state.docTab = hit.isSummary ? "summary" : "transcript"
+        }
+        show()
+    }
+
+    /// 문서의 할 일 하나를 뒤집어 원본 파일에 쓴다.
+    ///
+    /// 줄이 더 이상 할 일이 아니면(파일이 밖에서 바뀜) 아무것도 쓰지 않고 다시 그린다 —
+    /// 어긋난 파일은 고치는 것보다 손대지 않는 편이 낫고, 다시 그리면 사용자가 지금 상태를 본다.
+    private func toggleCheckbox(line: Int) {
+        guard let e = selectedEntry() else { return }
+        let doc = shownDocURL(for: e, tab: currentDoc(for: e).current)
+        guard let text = try? String(contentsOf: doc, encoding: .utf8),
+              let flipped = toggledCheckboxText(text, line: line) else { return reload() }
+        try? flipped.write(to: doc, atomically: true, encoding: .utf8)
+        reload()
+    }
+
+    /// 오버레이가 그린 줄을 창에도 흘려보낸다.
+    ///
+    /// 자막은 초당 몇 번씩 들어온다. 그때마다 페이지를 통째로 다시 실으면 스크롤이 계속 맨 위로
+    /// 튀고 입력 포커스가 날아가므로, 살아 있는 영역만 갈아 끼운다. 비어 있다가 첫 줄이 들어올
+    /// 때는 안내문이 있던 자리를 목록으로 바꿔야 하니 그때만 통째로 다시 싣는다.
+    func liveMirror(_ lines: [(speaker: String, text: String, translated: String?,
+                               time: Date, mine: Bool, inProgress: Bool)])
+    {
+        let wasEmpty = liveLines.isEmpty
+        liveLines = lines
+        guard isVisible, state.section == "live" else { return }
+        guard !wasEmpty, !lines.isEmpty else { return reload() }
+        web?.evaluateJavaScript("""
+        (function(h){ var b=document.querySelector('.lbody');
+          if(b){ b.innerHTML=h; b.scrollTop=b.scrollHeight; } })(\(Self.jsString(WebChrome.liveLinesHTML(lines))))
+        """, completionHandler: nil)
+    }
+
+    /// 세션이 끝났다. 다음에 라이브를 열었을 때 죽은 세션의 자막이 남아 있으면, 지금 듣고 있는
+    /// 것처럼 읽힌다.
+    func liveMirrorClear() {
+        guard !liveLines.isEmpty else { return }
+        liveLines = []
+        if isVisible, state.section == "live" { reload() }
+    }
+
+    /// 문자열을 JS 리터럴로. 자막에는 따옴표도 줄바꿈도 들어오므로 그대로 끼우면 스크립트가 깨진다.
+    private static func jsString(_ s: String) -> String {
+        (try? JSONEncoder().encode(s)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+    }
+
+    /// 새 파일이 떨어졌다. 떠 있을 때만 다시 그린다 — 닫힌 창을 그리는 것은 낭비고, 다시 열 때
+    /// 어차피 새로 스캔한다.
+    func noteLibraryChanged() {
+        guard isVisible else { return }
+        reload()
+    }
 
     /// 페이지를 다시 그린다. 스크롤 위치는 잃는다 — 통째로 다시 싣기 때문이고, 부분 갱신은
     /// 필요해지는 자리가 생기면 그때 만든다.
@@ -145,6 +220,20 @@ extension WebWindow {
             if case .delete(let key) = e, state.pendingDelete == key {
                 trashEntry(rowKey: key)
             }
+            // 상태 줄의 버튼. id를 지금 화면의 줄에 맞춰 되짚는다 — `.openSettings(pane:)`처럼
+            // 같은 행동이라도 어느 창을 열지는 줄마다 다르므로, 주소가 pane을 실어 오면 페이지가
+            // 낡았을 때 엉뚱한 창이 열린다.
+            if case .act(let id) = e {
+                let rows = healthSample.map { todayHealth($0()) } ?? []
+                if let hit = rows.first(where: { healthActionChip($0.action)?.id == id }) {
+                    onHealthAction?(hit.action)
+                }
+                return
+            }
+            if case .checkbox(let line) = e {
+                toggleCheckbox(line: line)
+                return
+            }
             if case .live(let start) = e {    // 세션 토글은 앱이 갖고 있다
                 onToggleLive?(start)
                 reload()
@@ -175,6 +264,13 @@ extension WebWindow {
         let days = libraryFiltered(all, filter: q,
                                    onlyKind: state.digestOnly ? .digest : nil,
                                    day: state.dayFilter, content: bodies)
+        // 목록이 밑에서 바뀌어도 같은 회의를 계속 본다. 자리로 지목한 선택은 그 날 회의가 하나 더
+        // 저장되면 다른 줄을 가리키는데, 이 앱은 한 시간마다 회의가 하나씩 떨어진다.
+        let bound = rebindSelection(days: days, key: state.selectedKey, anchor: builtAnchor,
+                                    userMoved: state.selectedKey != builtKey)
+        state.selectedKey = bound.key
+        builtKey = bound.key
+        builtAnchor = bound.anchor
         if !q.isEmpty {
             // 스니펫은 본문에만 걸린 행에 붙인다 — 제목이 맞은 행은 이유가 이미 보인다.
             for e in days.flatMap(\.entries) where !libraryMetadataMatches(e, filter: q) {
@@ -182,7 +278,6 @@ extension WebWindow {
                    let sn = searchSnippet(text, term: q) { snippets[e.url] = sn }
             }
         }
-        let opt = { (k: String) in viewChoice(viewOption(key: k)!, saved: Pref.d.string(forKey: k)) }
         let today = Self.dayString(Date())
         let yesterday = Self.dayString(Date().addingTimeInterval(-86400))
         var body: String?
@@ -190,11 +285,19 @@ extension WebWindow {
             let rows = healthSample.map { todayHealth($0()) } ?? []
             body = WebChrome.statusHTML(rows, hero: healthHero(rows))
         } else if state.section == "live" {
-            body = WebChrome.liveHTML(active: liveIsActive?() ?? false, lines: liveLinesHTML?() ?? "")
-        } else if let e = entry(for: state.selectedKey, in: days), let key = state.selectedKey {
+            body = WebChrome.liveHTML(active: liveIsActive?() ?? false,
+                                      lines: WebChrome.liveLinesHTML(liveLines))
+        } else if state.section == "view" {
+            body = WebChrome.viewOptionsHTML { Pref.d.string(forKey: $0) }
+        } else if let e = libraryEntry(at: state.selectedKey, in: days), let key = state.selectedKey {
+            // 문서가 둘이면 세그먼트로 오간다. 어느 쪽을 그릴지와 어느 쪽에 불이 들어올지가 같은
+            // 한 값에서 나온다 — 갈라지면 "요약이 켜져 있는데 트랜스크립트가 보이는" 창이 된다.
+            let doc = currentDoc(for: e)
             body = WebChrome.docActions(rowKey: key, canExport: libraryExportEnabled(e.kind),
-                                        pendingDelete: state.pendingDelete == key)
-                + documentHTML(for: e, stampElapsed: opt("webStampStyle") == "elapsed",
+                                        pendingDelete: state.pendingDelete == key,
+                                        tabs: doc.tabs, currentTab: doc.current)
+                + documentHTML(for: e, tab: doc.current,
+                               stampElapsed: opt("webStampStyle") == "elapsed",
                                showSilence: opt("webShowSilence") == "on",
                                digestView: opt("webDigestView"))
         }
@@ -215,24 +318,33 @@ extension WebWindow {
                                      today: today, yesterday: yesterday,
                                      capture: captureLine(), monthMode: state.monthMode,
                                      digestOnly: state.digestOnly, query: state.query,
-                                     snippets: snippets, monthGrid: grid)
+                                     snippets: snippets, monthGrid: grid,
+                                     density: opt("webListDensity"))
     }
 
-    /// 자리로 지목한 줄을 찾는다. 없으면 nil — 필터가 바뀌어 사라진 줄을 계속 그리지 않는다.
-    private func entry(for key: String?, in days: [LibraryDay]) -> LibraryEntry? {
-        guard let key, let hash = key.lastIndex(of: "~"),
-              let i = Int(key[key.index(after: hash)...]) else { return nil }
-        let day = String(key[key.startIndex..<hash])
-        guard let d = days.first(where: { $0.day == day }), i < d.entries.count else { return nil }
-        return d.entries[i]
+    /// 저장된 보기 옵션 하나. 표에 없는 값은 fallback으로 떨어진다(viewChoice).
+    private func opt(_ key: String) -> String {
+        viewChoice(viewOption(key: key)!, saved: Pref.d.string(forKey: key))
+    }
+
+    /// 이 회의가 가진 문서와 지금 열려 있는 문서. 그리는 쪽과 누르는 쪽이 같은 답을 본다.
+    private func currentDoc(for e: LibraryEntry) -> (tabs: [ViewChoice], current: String) {
+        docTabState(hasSummary: e.summaryURL != nil, chosen: state.docTab, preferred: opt("webDocOpen"))
+    }
+
+    /// 지금 본문으로 그려지는 파일. 체크박스를 뒤집을 때와 그릴 때가 이 하나를 본다 — 갈라지면
+    /// 요약을 보면서 누른 체크박스가 트랜스크립트를 고친다.
+    private func shownDocURL(for e: LibraryEntry, tab: String) -> URL {
+        tab == "summary" ? (e.summaryURL ?? e.url) : e.url
     }
 
     /// 다이제스트는 사이드카가 있으면 공간안으로, 없으면 원래 마크다운으로. 사이드카는 러너가
     /// 나중에 붙이므로 "아직 없음"이 정상 상태다 — 그때 빈 화면을 보이면 안 된다.
-    private func documentHTML(for e: LibraryEntry, stampElapsed: Bool, showSilence: Bool,
+    private func documentHTML(for e: LibraryEntry, tab: String, stampElapsed: Bool, showSilence: Bool,
                               digestView: String) -> String
     {
-        guard let text = try? String(contentsOf: e.url, encoding: .utf8) else {
+        let url = shownDocURL(for: e, tab: tab)
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             return "<div class=\"blank\">파일을 읽지 못했습니다.</div>"
         }
         if e.kind == .digest, digestView != "text",
@@ -241,22 +353,13 @@ extension WebWindow {
         {
             return WebChrome.digestSpaceHTML(model)
         }
-        // 요약이 있으면 요약을 먼저 보여준다. 사람이 회의를 열 때 찾는 것은 "무슨 얘기였나"지
-        // 발화 그대로가 아니다 — raw 트랜스크립트는 요약 아래에 접어 둔다.
+        // 요약은 마크다운 그대로. 스탬프 채점(scoreHTML)은 트랜스크립트의 모양이지 요약의 모양이
+        // 아니다.
+        if url != e.url { return WebDetail.renderBody(text, baseURL: url) }
         let start = e.time.flatMap(transcriptStartSeconds) ?? 0
         let score = WebChrome.scoreHTML(text, startSeconds: start,
                                         elapsed: stampElapsed, showSilence: showSilence,
                                         seekable: e.audioURL != nil)
-        if let sum = e.summaryURL, let summary = try? String(contentsOf: sum, encoding: .utf8) {
-            let body = WebDetail.renderBody(summary, baseURL: sum)
-            guard !score.isEmpty else { return body }
-            return body + """
-            <details class="raw">
-              <summary><span class="dlab">전체 트랜스크립트</span></summary>
-              \(score)
-            </details>
-            """
-        }
         return score.isEmpty ? WebDetail.renderBody(text, baseURL: e.url) : score
     }
 

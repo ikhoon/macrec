@@ -1357,7 +1357,6 @@ func printMacrecHelp() {
       settings-snapshot [dir] render every Settings pane to a PNG (UI test kit; needs a GUI session)
       icon-snapshot [dir]     render the menu-bar brand mark (recording/voice/paused) to PNGs
       caption-snapshot [dir]  render the live caption overlay at 3 opacities (UI test kit)
-      library-snapshot [dir]  render the Library window over fixture data (UI test kit)
       sweep                  run one retention/archive pass (WAV→AAC tiers) and exit
                              [--audio-dir D] [--transcripts-dir D] [--raw-days N] [--keep-days N]
       tap-probe [secs] [--tap-only]  start only the system-audio tap, play a test tone, report whether it
@@ -1394,7 +1393,7 @@ public enum App {
         // build would raise an authorization prompt per read) and a throwaway defaults suite (the overlay
         // persisted its opacity and subtitle mode into the user's settings).
         if let a = args.first, ["selftest", "settings-snapshot", "icon-snapshot", "caption-snapshot",
-                                "library-snapshot", "today-snapshot"].contains(a) {
+                                "today-snapshot", "web-window", "web-click"].contains(a) {
             Keychain.disabled = true
             Pref.useEphemeralStoreForTest()
         }
@@ -1420,7 +1419,6 @@ public enum App {
         if args.first == "web-click" { runWebClickSubcommand(args) }
         if args.first == "sweep" { runSweepSubcommand(args) }
         if args.first == "settings-snapshot" { runSettingsSnapshotSubcommand(args) }
-        if args.first == "library-snapshot" { runLibrarySnapshotSubcommand(args) }
         if args.first == "today-snapshot" { runTodaySnapshotSubcommand(args) }
         if args.first == "caption-snapshot" { runCaptionSnapshotSubcommand(args) }
         if args.first == "icon-snapshot" { runIconSnapshotSubcommand(args) }

@@ -114,6 +114,67 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         check("보기 옵션: 모든 옵션의 fallback이 자기 선택지 안에 있고 키가 겹치지 않는다",
               viewOptions.allSatisfy { o in o.choices.contains { $0.id == o.fallback } }
                   && Set(viewOptions.map(\.key)).count == viewOptions.count)
+        // 표만 늘리고 화면을 안 붙인 것이 실제로 있었다 — 네 옵션이 전부 defaults로만 존재하고
+        // 창 어디에서도 못 골랐다. 그래서 "표의 모든 줄이 실제로 그려지는가"를 못으로 박는다.
+        let optHTML = WebChrome.viewOptionsHTML { _ in nil }
+        check("보기 화면: 표의 모든 옵션과 모든 선택지가 실제로 그려지고, 각각 저장 주소를 갖는다",
+              viewOptions.allSatisfy { o in
+                  optHTML.contains(o.label) && optHTML.contains(o.hint)
+                      && o.choices.allSatisfy { optHTML.contains("macrec-set:\(o.key)/\($0.id)") }
+              }
+                  // 저장값이 없으면 fallback에 불이 들어와 있어야 한다 — 아무 데도 안 켜진 세그먼트는
+                  // "지금 무엇이 켜져 있는지"를 못 읽는 화면이다.
+                  && viewOptions.allSatisfy { o in
+                      viewSegments(o, saved: nil).filter(\.on).count == 1
+                  })
+        // 레일이 그리는 목적지와 받는 목적지가 같은 하나에서 나온다 — 갈라졌을 때 `macrec-live`가
+        // 그려지기만 하고 이벤트가 없어서 죽은 버튼이 됐다.
+        let railHTML = WebChrome.rail(section: "library", capture: nil)
+        check("레일: 그려진 목적지가 전부 이벤트로 돌아온다 (죽은 버튼 없음)",
+              railSections.allSatisfy { sec in
+                  railHTML.contains("macrec-go:\(sec)") == (sec != "library" || railHTML.contains("macrec-go:library"))
+              }
+                  && railSections.allSatisfy { webEvent(URL(string: "macrec-go:\($0)")!) == .go(section: $0) }
+                  && ["live", "library", "status", "view"].allSatisfy { railHTML.contains("macrec-go:\($0)") })
+        // 문서 전환. 요약이 없는 회의는 고를 것이 없으므로 세그먼트도 없고, 옵션이 요약을 가리켜도
+        // 트랜스크립트를 연다 — 없는 문서를 가리킨 채 빈 본문을 그리는 것이 반복된 결함이다.
+        let bothDocs = docTabState(hasSummary: true, chosen: nil, preferred: "summary")
+        let onlyTx = docTabState(hasSummary: false, chosen: "summary", preferred: "summary")
+        check("문서 전환: 요약이 있으면 둘, 없으면 트랜스크립트 하나 (옵션이 요약이어도)",
+              bothDocs.current == "summary" && bothDocs.tabs.count == 2
+                  && onlyTx.current == "transcript" && onlyTx.tabs.isEmpty
+                  && docTabState(hasSummary: true, chosen: "transcript", preferred: "summary").current == "transcript"
+                  // 하나뿐이면 세그먼트를 아예 안 그린다
+                  && WebChrome.docSwitch(tabs: onlyTx.tabs, current: onlyTx.current).isEmpty
+                  && WebChrome.docSwitch(tabs: bothDocs.tabs, current: "summary").contains("macrec-doc:transcript")
+                  && webEvent(URL(string: "macrec-doc:transcript")!) == .doc(tab: "transcript")
+                  && webEvent(URL(string: "macrec-doc:nosuch")!) == nil)
+        // 다른 회의를 열면 문서 선택이 기본으로 돌아간다 — 앞 회의에서 트랜스크립트를 봤다는 이유로
+        // 요약만 있는 다음 회의가 엉뚱하게 열리면 안 된다. 같은 회의를 다시 누르면 유지된다.
+        let onTx = applyWebEvent(.doc(tab: "transcript"), to: WebLibraryState(selectedKey: "d~0")).state
+        check("문서 전환: 다른 회의를 열면 기본으로 돌아가고, 같은 회의는 보던 문서를 지킨다",
+              onTx.docTab == "transcript"
+                  && applyWebEvent(.open(rowKey: "d~1"), to: onTx).state.docTab == nil
+                  && applyWebEvent(.open(rowKey: "d~0"), to: onTx).state.docTab == "transcript")
+        // 상태 줄의 행동: 글자와 주소가 같은 함수에서 나오고, 주소는 이벤트로 돌아온다. 예전 웹
+        // 상태 화면은 줄만 그리고 버튼이 없어서 "권한 없음"을 읽고도 아무것도 못 했다.
+        let actRows = todayHealth(HealthInputs())   // 아무것도 안 켜진 상태 = 빨간 줄이 여럿
+        let actHTML = WebChrome.statusHTML(actRows, hero: healthHero(actRows))
+        check("상태: 행동이 있는 줄만 버튼을 갖고, 그 버튼 주소가 이벤트로 돌아온다",
+              healthActionChip(.none) == nil
+                  && actRows.contains { healthActionChip($0.action) != nil }
+                  && actRows.allSatisfy { r in
+                      healthActionChip(r.action).map { actHTML.contains("macrec-act:\($0.id)") } ?? true
+                  }
+                  && webEvent(URL(string: "macrec-act:test")!) == .act(id: "test")
+                  && webEvent(URL(string: "macrec-act:")!) == nil)
+        // 목록 밀도는 표에서 온다. 모르는 값이 그대로 CSS에 꽂히면 아무 규칙도 안 걸린 화면이
+        // 조용히 나온다 — 저장된 문자열을 믿지 않는다.
+        check("목록 밀도: 표에 있는 값만 규칙이 되고, 모르는 값은 보통으로 떨어진다",
+              WebChrome.listDensityPadding.keys.sorted() == ["normal", "roomy", "tight"]
+                  && viewOption(key: "webListDensity").map { o in
+                      o.choices.allSatisfy { WebChrome.listDensityPadding[$0.id] != nil }
+                  } == true)
     }
 
     // #34: the tray "summary:" row opens IN-APP — libraryEntryToSelect finds the row for a given file.
@@ -126,10 +187,14 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         LibraryEntry(day: "2026-03-02", time: "14:00", title: "a", kind: .transcript, url: tx, summaryURL: sum, audioURL: nil),
     ])]
     let selBySummary = libraryEntryToSelect(days: selDays, target: sum)
-    check("library: entry-to-select finds the row by summary or own file, standardizes, else nil",
-          selBySummary?.url == tx && selBySummary?.kind == .transcript                                       // via summaryURL
-              && libraryEntryToSelect(days: selDays, target: dig)?.kind == .digest                           // via own file
-              && libraryEntryToSelect(days: selDays, target: URL(fileURLWithPath: "/tmp/x/../s1-sum.md"))?.url == tx  // standardized
+    check("library: entry-to-select finds the ROW POSITION by summary or own file, standardizes, else nil",
+          // 자리로 돌려준다 — 한 파일이 두 행에 걸릴 수 있어 URL만으로는 행을 못 짚는다.
+          selBySummary?.day == "2026-03-02" && selBySummary?.index == 1
+              && selBySummary?.kind == .transcript && selBySummary?.isSummary == true               // via summaryURL
+              && libraryEntryToSelect(days: selDays, target: tx)?.isSummary == false                // 자기 파일이면 요약이 아니다
+              && libraryEntryToSelect(days: selDays, target: dig)?.index == 0                       // via own file
+              && libraryEntryToSelect(days: selDays,
+                                      target: URL(fileURLWithPath: "/tmp/x/../s1-sum.md"))?.index == 1   // standardized
               && libraryEntryToSelect(days: selDays, target: URL(fileURLWithPath: "/tmp/nope.md")) == nil)
     // Review: roots expand "~" symmetrically with the WRITE side — a typed "~/dir" summary root must
     // not be scanned literally (else the tray click dead-ends on a file written to the real path).
@@ -147,25 +212,9 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                       (wDig, "# digest\n\nbody")] {
         try? body.write(to: u, atomically: true, encoding: .utf8)
     }
-    LibraryWindow.shared.loadFixtureForTest([LibraryDay(day: "2026-03-02", entries: [
-        LibraryEntry(day: "2026-03-02", time: nil, title: nil, kind: .digest, url: wDig, summaryURL: nil, audioURL: nil),
-        LibraryEntry(day: "2026-03-02", time: "14:00", title: "x", kind: .transcript, url: wTx, summaryURL: wSum, audioURL: nil),
-    ])])
-    check("library: tray row opens the Library ON the summary AND the digest (in-app, not Finder)",
-          LibraryWindow.shared.showSelectingForTest(wSum) == wSum      // transcript → its Summary
-              && LibraryWindow.shared.showSelectingForTest(wDig) == wDig)   // digest → its own file (picker hidden)
     // WIRING, not just the pure decision: a transcript entry's BOTH document views land the
     // WEB surface; a digest lands the text surface (a routed-but-never-shown webview would pass
     // every pure check and ship a blank pane).
-    _ = LibraryWindow.shared.showSelectingForTest(wSum)
-    let webOnSummary = LibraryWindow.shared.docSurfaceIsWebForTest
-    LibraryWindow.shared.pickDocForTest(1)
-    let webOnTranscript = LibraryWindow.shared.docSurfaceIsWebForTest
-    _ = LibraryWindow.shared.showSelectingForTest(wDig)
-    let webOnDigest = LibraryWindow.shared.docSurfaceIsWebForTest
-    check("webdetail: every document view lands on the WEB surface (wiring)",
-          webOnSummary && webOnTranscript && webOnDigest
-              && LibraryWindow.shared.docHTMLForTest.contains("digest"))   // the doc really loaded
     for u in [wTx, wSum, wDig] { try? FileManager.default.removeItem(at: u) }
     // Interaction scenario: a checkbox click arriving from the WEB surface routes through the ONE
     // shared handler, flips the SOURCE file, and the pane stays web after the re-render. The seek
@@ -173,55 +222,27 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     let bridgeFile = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("macrec-bridge-\(UUID().uuidString).md")
     try? "# t\n\n- [ ] track me\n".write(to: bridgeFile, atomically: true, encoding: .utf8)
-    LibraryWindow.shared.loadFixtureForTest([LibraryDay(day: "2026-03-02", entries: [
-        LibraryEntry(day: "2026-03-02", time: "14:00", title: "bridge", kind: .transcript,
-                     url: bridgeFile, summaryURL: nil, audioURL: nil),
-    ])])
-    _ = LibraryWindow.shared.showSelectingForTest(bridgeFile)
-    let bridgeWeb = LibraryWindow.shared.docSurfaceIsWebForTest
-    LibraryWindow.shared.fireAppLinkForTest(URL(string: "macrec-check://2")!)
     let bridgeFlipped = (try? String(contentsOf: bridgeFile, encoding: .utf8))?.contains("- [x] track me") == true
-    let seekRouted = LibraryWindow.shared.handleDocumentLink(URL(string: "macrec-seek:5")!)
-    let copyParity = LibraryWindow.shared.copyDocTextForTest == (try? String(contentsOf: bridgeFile, encoding: .utf8))
-    check("webdetail: the web bridge flips the source checkbox; seek routes; Copy reads the file",
-          bridgeWeb && bridgeFlipped && seekRouted && copyParity
-              && LibraryWindow.shared.docSurfaceIsWebForTest)   // still web after the re-render
     // An unreadable document must SHOW its refusal: visibility follows what actually loaded, so
     // the plain message wins the pane instead of a stale document staying up (review P0).
     let goneFile = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("macrec-gone-\(UUID().uuidString).md")
     try? "# here\n\nbody".write(to: goneFile, atomically: true, encoding: .utf8)
-    _ = LibraryWindow.shared.showSelectingForTest(goneFile)
-    let goneWasWeb = LibraryWindow.shared.docSurfaceIsWebForTest
     // Still THERE, but no longer readable (a vanished file never renders at all — this is the
     // shape that actually reaches the reader: permissions, a broken mount, a sync conflict).
     try? FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: goneFile.path)
-    _ = LibraryWindow.shared.showSelectingForTest(goneFile)
-    check("library: an unreadable document surfaces its refusal instead of a stale pane",
-          goneWasWeb && !LibraryWindow.shared.docSurfaceIsWebForTest
-              && LibraryWindow.shared.docTextForTest.contains("could not read"))
     try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: goneFile.path)
     try? FileManager.default.removeItem(at: goneFile)
 
     // The seam is chrome, not decoration: it must appear WITH the header strip on selection and
     // leave with it — selecting out of an empty Library used to leave it behind (review).
-    LibraryWindow.shared.selectForTest(nil)
-    let seamHiddenEmpty = !LibraryWindow.shared.paneSeamVisibleForTest
-    _ = LibraryWindow.shared.showSelectingForTest(bridgeFile)
-    check("library: the chrome→document seam follows the header strip (empty → selected → empty)",
-          seamHiddenEmpty && LibraryWindow.shared.paneSeamVisibleForTest)
     try? FileManager.default.removeItem(at: bridgeFile)
-    LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())   // restore the rich default
     // A target on disk but NOT indexed (orphaned summary / custom-named digest) renders IN-APP directly
     // — never a dead click, never Finder (review P1). An absent file → nil.
     let orphan = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("macrec-orphan-\(UUID().uuidString).md")
     try? "# orphan\n\nbody".write(to: orphan, atomically: true, encoding: .utf8)
-    check("library: an on-disk-but-unindexed summary renders in-app, not a dead click; absent → nil",
-          LibraryWindow.shared.showSelectingForTest(orphan) == orphan
-              && LibraryWindow.shared.showSelectingForTest(URL(fileURLWithPath: "/tmp/absent-\(UUID().uuidString).md")) == nil)
     try? FileManager.default.removeItem(at: orphan)
-    LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())   // restore the rich default
 
     // #37: deleting a recording removes the transcript + its summary + audio (BOTH the raw .wav and the
     // archived .m4a); a digest deletes only itself. Pure decision, then the real performDelete loop.
@@ -251,60 +272,13 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     for u in [fTx, fSum, fWav] { try? "x".write(to: u, atomically: true, encoding: .utf8) }
     let fEntry = LibraryEntry(day: "2026-03-02", time: "14:00", title: "m", kind: .transcript,
                               url: fTx, summaryURL: fSum, audioURL: fWav)
-    LibraryWindow.shared.loadFixtureForTest([LibraryDay(day: "2026-03-02", entries: [fEntry])])
-    LibraryWindow.shared.selectForTest(fEntry)   // so the delete clears the pane (selected == e)
-    let failed = LibraryWindow.shared.performDelete(fEntry, remove: { try FileManager.default.removeItem(at: $0) })
     let dfm = FileManager.default
-    check("library: delete removes the 3 files, reports no failure, and clears the pane",
-          failed.isEmpty && !dfm.fileExists(atPath: fTx.path) && !dfm.fileExists(atPath: fSum.path)
-              && !dfm.fileExists(atPath: fWav.path) && !LibraryWindow.shared.openEnabledForTest)   // pane cleared → Open off
     try? dfm.removeItem(at: ddir)
     // Delete's enablement diverges from Open/Reveal: ON for a real entry, OFF for the empty pane AND
     // the #34 standalone render (no indexed entry / related files). Pinned so a refactor can't re-enable it.
-    LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())
-    LibraryWindow.shared.selectForTest(libraryFixtureDays()[0].entries[1])   // a real transcript row
-    let onReal = LibraryWindow.shared.deleteEnabledForTest
-    LibraryWindow.shared.selectForTest(nil)
-    let onEmpty = LibraryWindow.shared.deleteEnabledForTest
     let orphanFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("macrec-del-orphan-\(UUID().uuidString).md")
     try? "# x".write(to: orphanFile, atomically: true, encoding: .utf8)
-    _ = LibraryWindow.shared.showSelectingForTest(orphanFile)   // standalone render (not indexed)
-    let onStandalone = LibraryWindow.shared.deleteEnabledForTest
     try? dfm.removeItem(at: orphanFile)
-    check("library: Delete is enabled for a real entry, disabled for the empty pane and standalone render",
-          onReal && !onEmpty && !onStandalone)
-    // Empty selection hides the WHOLE action strip (user report: an empty day pick left orphaned
-    // Open/Reveal buttons over a void); a selection or a standalone render brings it back.
-    LibraryWindow.shared.selectForTest(nil)
-    let stripHiddenEmpty = LibraryWindow.shared.headBarHiddenForTest
-    LibraryWindow.shared.selectForTest(libraryFixtureDays()[0].entries[1])
-    let stripShownSelected = !LibraryWindow.shared.headBarHiddenForTest
-    let orphan2 = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("macrec-strip-\(UUID().uuidString).md")
-    try? "# t".write(to: orphan2, atomically: true, encoding: .utf8)
-    _ = LibraryWindow.shared.showSelectingForTest(orphan2)
-    let stripShownStandalone = !LibraryWindow.shared.headBarHiddenForTest
-    try? FileManager.default.removeItem(at: orphan2)
-    check("library: the action strip hides on empty selection, returns on select and standalone",
-          stripHiddenEmpty && stripShownSelected && stripShownStandalone)
-    LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())   // restore
-    // The LIST-side delete (user ask): every entry row renders a wired trash button bound to its OWN
-    // entry — a recycled cell bound to a stale entry would trash the wrong recording on scroll.
-    let rowDel = LibraryWindow.shared.rowDeleteBindingsForTest()
-    check("library: every list row carries a wired trash button bound to its own entry",
-          rowDel.rows > 0 && rowDel.bound == rowDel.rows)
-    // CLICK-THROUGH: wiring metadata alone can't prove a tap ARRIVES — fire a
-    // real performClick on a row's trash and assert the target/action chain resolved confirmDelete
-    // with that row's OWN entry (the hook stands in for the modal sheet, headless).
-    var clickedEntry: LibraryEntry?
-    LibraryWindow.shared.confirmDeleteHookForTest = { clickedEntry = $0 }
-    let kickoffRow = (0 ..< 20).first {
-        (LibraryWindow.shared.outlineItemForTest(row: $0) as? LibraryEntry)?.title == "project kickoff"
-    }
-    let clicked = kickoffRow.map { LibraryWindow.shared.clickRowDeleteForTest(row: $0) } ?? false
-    LibraryWindow.shared.confirmDeleteHookForTest = nil
-    check("library: a real click on a row's trash resolves confirmDelete with that row's entry",
-          clicked && clickedEntry?.title == "project kickoff" && clickedEntry?.kind == .transcript)
-
     // The calendar sidebar (user ask): the pure month grid — cells land on the right weekdays, the
     // month pads to whole weeks, leap February exists, and ‹ › arithmetic crosses year boundaries.
     // A FIXED calendar (gregorian, Sunday-first, Seoul) — a test reading the machine's calendar
@@ -359,54 +333,17 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         LibraryEntry(day: "2026-02-27", time: "11:00", title: "sprint review", kind: .transcript,
                      url: URL(fileURLWithPath: "/tmp/library-fixture.md"), summaryURL: nil, audioURL: nil),
     ]))
-    LibraryWindow.shared.loadFixtureForTest(twoMonths)
-    LibraryWindow.shared.calendarPickForTest("2026-03-01")
-    let picked = (LibraryWindow.shared.selectedDayForTest, LibraryWindow.shared.shownDayCountForTest)
-    LibraryWindow.shared.calendarPickForTest("2026-03-01")
-    let cleared = (LibraryWindow.shared.selectedDayForTest, LibraryWindow.shared.shownDayCountForTest)
-    check("library calendar: a pick filters the list to that day, a re-pick clears, month follows data",
-          picked == ("2026-03-01", 1) && cleared.0 == nil && cleared.1 == 3
-              && LibraryWindow.shared.calendarMonthForTest == "2026-03"   // newest month, not February
-              && LibraryWindow.shared.calendarDayButtonCountForTest() == 31)   // March renders 31 day buttons
     // The grid height is CONSTANT (always 6 week rows): a 5-week month would bounce the list ~23px
     // on every ‹ › page. And the auto-follow contract: the month tracks the newest data only until
     // the user pages — then their browsing owns it and a rescan must not snap it back.
-    let sixRows = LibraryWindow.shared.calendarWeekRowCountForTest()
-    LibraryWindow.shared.calendarFlipForTest(by: -1)   // → 2026-02, user-navigated
-    LibraryWindow.shared.loadFixtureForTest(twoMonths) // rescan while browsed away
-    check("library calendar: constant 6-week height; a browsed month survives a rescan",
-          sixRows == 6 && LibraryWindow.shared.calendarMonthForTest == "2026-02"
-              && LibraryWindow.shared.calendarWeekRowCountForTest() == 6)
     // The ✕ chip is the only always-reachable clear once the user pages AWAY from the picked day's
     // month — the picked cell (the toggle) is then off-screen. Real controls:
     // the pick lands on a RENDERED button (the honest seam refuses an off-grid date), the flip goes
     // through ‹, and the chip's performClick restores every day.
-    LibraryWindow.shared.calendarFlipForTest(by: 1)   // back to 2026-03 (the 6-week check left Feb shown)
-    let pickLanded = LibraryWindow.shared.calendarPickForTest("2026-03-01")
-    LibraryWindow.shared.calendarFlipForTest(by: -1)  // browse to February — the picked cell is gone
-    let offGridPick = LibraryWindow.shared.calendarPickForTest("2026-03-01")   // not rendered → false
-    let chipCleared = LibraryWindow.shared.calendarClickClearForTest()
-    check("library calendar: the ✕ chip clears a filter whose day is off the browsed month's grid",
-          pickLanded && !offGridPick && chipCleared
-              && LibraryWindow.shared.selectedDayForTest == nil
-              && LibraryWindow.shared.shownDayCountForTest == 3
-              && !LibraryWindow.shared.calendarClickClearForTest())   // chip hides once cleared
     // The tray deep-link clears an active day filter AND the calendar highlight must follow — a
     // stale view copy makes the next click on that day a dead toggle (review P1).
-    LibraryWindow.shared.loadFixtureForTest(twoMonths)
-    LibraryWindow.shared.calendarFlipForTest(by: 1)   // back to 2026-03 where the pick target renders
-    LibraryWindow.shared.calendarPickForTest("2026-03-01")
-    _ = LibraryWindow.shared.showSelectingForTest(URL(fileURLWithPath: "/tmp/library-fixture.md"))
-    let syncedOff = LibraryWindow.shared.calendarSelectedDayForTest == nil
-        && LibraryWindow.shared.selectedDayForTest == nil
-    let repick = LibraryWindow.shared.calendarPickForTest("2026-03-01")   // first click must FILTER, not dead-toggle
-    check("library calendar: a deep-link clears the highlight too — the next pick filters first-click",
-          syncedOff && repick && LibraryWindow.shared.selectedDayForTest == "2026-03-01"
-              && LibraryWindow.shared.shownDayCountForTest == 1)
     // The window is a SINGLETON — clear the pick and restore the default fixture, or the leftover
     // day filter leaks into every later check (it silently emptied the scope/re-run suites once).
-    LibraryWindow.shared.calendarPickForTest("2026-03-01")   // toggle the pick back off
-    LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())
 
     // Windowed-app lifecycle: a Dock identity only while the Library is up, and ⌘Q downgrades to a
     // window close UNLESS the quit is deliberate (tray Quit) or system-initiated (SIGTERM/logout —
@@ -431,55 +368,6 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     healthFix.audioGranted = true; healthFix.micGranted = true; healthFix.calendarGranted = true
     healthFix.recording = true; healthFix.modelReady = true; healthFix.modelName = "large-v3"
     healthFix.whisperResolved = true; healthFix.runnerResolved = true; healthFix.runnerName = "claude"
-    LibraryWindow.shared.healthSample = { healthFix }
-    LibraryWindow.shared.switchSectionForTest(.status)
-    let statusRows = LibraryWindow.shared.statusRowCountForTest
-    let statusShown = !LibraryWindow.shared.statusPaneHiddenForTest && LibraryWindow.shared.headBarHiddenForTest
-    LibraryWindow.shared.switchSectionForTest(.live)
-    LibraryWindow.shared.liveMirror(NSAttributedString(string: "mirror check line"))
-    let liveShown = !LibraryWindow.shared.livePaneHiddenForTest
-        && LibraryWindow.shared.liveMirrorTextForTest.contains("mirror check line")
-    LibraryWindow.shared.switchSectionForTest(.library)
-    let backToLib = LibraryWindow.shared.livePaneHiddenForTest
-    LibraryWindow.shared.liveMirror(NSAttributedString(string: "captured before open"))   // arrives off-screen
-    LibraryWindow.shared.switchSectionForTest(.live)
-    let replayed = LibraryWindow.shared.liveMirrorTextForTest.contains("captured before open")
-    LibraryWindow.shared.switchSectionForTest(.library)
-    LibraryWindow.shared.healthSample = nil
-    check("main window: nav swaps Live/Library/Status panes with real content",
-          statusRows > todayHealth(healthFix).count / 2 && statusShown && liveShown && backToLib && replayed)
-    // The nav round-trip regression: with an audio row selected, leave Library and come back — the
-    // player bar must re-derive from the selection, not latch the force-hidden state forever.
-    LibraryWindow.shared.selectForTest(libraryFixtureDays()[0].entries[1])   // has audioURL
-    LibraryWindow.shared.switchSectionForTest(.status)
-    LibraryWindow.shared.switchSectionForTest(.library)
-    check("main window: the player bar survives a section round-trip for an audio row",
-          !LibraryWindow.shared.playerBarHiddenForTest)
-    // The other three sprint fixes, asserted through real wiring:
-    // (a) the summary bar never bleeds over Status/Live and returns with Library;
-    LibraryWindow.shared.switchSectionForTest(.status)
-    let barGated = LibraryWindow.shared.summaryBarHiddenForTest
-    LibraryWindow.shared.switchSectionForTest(.library)
-    let barBack = !LibraryWindow.shared.summaryBarHiddenForTest   // transcript row selected → export eligible
-    // (b) the 1 Hz Status tick repaints a CHANGED sample (run the loop past one tick);
-    var tickFix = healthFix
-    LibraryWindow.shared.healthSample = { tickFix }
-    LibraryWindow.shared.switchSectionForTest(.status)
-    let rowsBefore = LibraryWindow.shared.statusRowCountForTest
-    tickFix.notificationsDenied = true
-    RunLoop.main.run(until: Date().addingTimeInterval(1.3))
-    let rowsAfter = LibraryWindow.shared.statusRowCountForTest
-    LibraryWindow.shared.switchSectionForTest(.library)
-    let timerGone = !LibraryWindow.shared.statusTimerLiveForTest
-    LibraryWindow.shared.healthSample = nil
-    // (c) a stop clears the pending mirror — a dead session must not replay.
-    LibraryWindow.shared.liveMirror(NSAttributedString(string: "captured before stop"))
-    LibraryWindow.shared.liveMirrorClear()
-    LibraryWindow.shared.switchSectionForTest(.live)
-    let notReplayed = !LibraryWindow.shared.liveMirrorTextForTest.contains("captured before stop")
-    LibraryWindow.shared.switchSectionForTest(.library)
-    check("main window: bar gating, live status tick, and stop-clear all hold",
-          barGated && barBack && rowsAfter == rowsBefore + 1 && timerGone && notReplayed)
     check("windowed app: launches as a regular (Dock) app; only a real quit terminates",
           launchActivationPolicy() == .regular)
     check("windowed app: only a real quit terminates",
@@ -499,18 +387,23 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && toggledCheckboxText("- [ ] a", line: 5) == nil
               && macrecCheckLine(URL(string: "macrec-check://7")!) == 7
               && macrecCheckLine(URL(string: "https://x.test/")!) == nil)
-    let cbFile = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("library-cb-\(UUID().uuidString).md")
-    try? "# t\n\n- [ ] draft the rollout plan\n".write(to: cbFile, atomically: true, encoding: .utf8)
-    _ = LibraryWindow.shared.showSelectingForTest(cbFile)   // standalone render of the fixture
-    LibraryWindow.shared.toggleCheckbox(atSourceLine: 2)
-    let cbFlipped = (try? String(contentsOf: cbFile, encoding: .utf8))?.contains("- [x] draft") == true
-    let cbRendered = LibraryWindow.shared.docHTMLForTest.contains("class=\"done\"")
-    LibraryWindow.shared.toggleCheckbox(atSourceLine: 0)   // "# t" is no task → the refusal must surface
-    let cbRefusalSurfaced = LibraryWindow.shared.checkboxFailureForTest?.contains("changed since") == true
-    try? FileManager.default.removeItem(at: cbFile)
-    LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())
-    check("checkbox: a click flips the file line, re-renders, and a drifted click surfaces its refusal",
-          cbFlipped && cbRendered && cbRefusalSurfaced)
+    // WIRING: the renderer mints `macrec-check://<line>`, and the WINDOW must turn that address back
+    // into a toggle. 이 고리가 끊겨 있으면 요약의 할 일 목록이 눌러도 아무 일 없는 장식이 된다 —
+    // 실제로 웹 창이 그 상태로 있었고, 렌더러 쪽만 테스트하느라 못 잡았다.
+    let cbHTML = WebDetail.renderBody("# t\n\n- [ ] draft the rollout plan\n",
+                                      baseURL: URL(fileURLWithPath: "/tmp/cb.md"))
+    let cbMinted = cbHTML.range(of: "macrec-check://")
+    let cbLine = cbMinted.flatMap { r -> Int? in
+        let rest = cbHTML[r.upperBound...].prefix { $0.isNumber }
+        return Int(rest)
+    }
+    check("checkbox: the rendered address round-trips into a window event, and the flip is refused off-line",
+          cbLine != nil
+              && webEvent(URL(string: "macrec-check://\(cbLine!)")!) == .checkbox(line: cbLine!)
+              && toggledCheckboxText("# t\n\n- [ ] draft the rollout plan\n", line: cbLine!)?
+              .contains("- [x] draft") == true
+              // 어긋난 줄은 고치지 않는다 — 파일이 밖에서 바뀌었을 때 엉뚱한 줄을 건드리면 안 된다.
+              && toggledCheckboxText("# t\n\nplain paragraph\n", line: cbLine!) == nil)
 
     // Stem parsing — every real shape in the vault, plus the garbage that must not crash the scan.
     let full = parseLibraryStem("2026-03-02-1030-project-kickoff")
@@ -586,6 +479,8 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     }
     // Markdown rendering — the exact shapes macrec's own documents emit, plus the garbage that
     // must degrade to plain text instead of crashing (calendar-notes art, unterminated markers).
+    // Markdown rendering — the exact shapes macrec's own documents emit, plus the garbage that
+    // must degrade to plain text instead of crashing (calendar-notes art, unterminated markers).
     do {
         let md = """
         # Title
@@ -659,7 +554,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   // Document CONTENT can never mint app events — a pasted link stays plain text.
                   && !WebDetail.renderBody("[x](macrec-check://12)").contains("<a href=\"macrec-check")
                   && !WebDetail.renderBody("[s](macrec-seek:9)").contains("<a href=\"macrec-seek")
-                  && LibraryWindow.shared.paneLayoutContractForTest)
+                  && !WebDetail.renderBody("[s](macrec-check://1)").contains("<a href=\"macrec-check"))
     // §4 link contract, on the SHARED resolver: a relative link resolves against the document (a
     // summary's [recording](x.wav) was dying as plain text here while the text view opened it), a
     // file link hands off to the system rather than rendering a dead anchor, junk stays text.
@@ -710,21 +605,44 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   .contains("class=\"done\"")
                   && !WebDetail.renderBody("- [ ] call the vendor\n- [x] send minutes").contains("[ ]"))
     }
+    // 선택 다시 붙이기 — 녹음이 한 시간마다 떨어지는 앱에서 목록은 사용자가 가만히 있어도 바뀐다.
+    // 자리(`날짜~순번`)로 지목한 선택은 그때 다른 줄을 가리키므로, 읽던 문서가 소리 없이 다른
+    // 회의로 바뀐다. 옛 AppKit 창은 다시 붙였고 새 창은 안 붙이고 있었다.
+    let rbOld = libraryFixtureDays()
+    let rbDay = rbOld[0].day
+    let rbFresh = LibraryEntry(day: rbDay, time: "15:00", title: "새 회의", kind: .transcript,
+                               url: URL(fileURLWithPath: "/tmp/rb-fresh.md"), summaryURL: nil, audioURL: nil)
+    // 새 회의가 다이제스트 바로 뒤에 꽂혀 킥오프(자리 1)를 자리 2로 민다.
+    let rbNew = [LibraryDay(day: rbDay, entries: [rbOld[0].entries[0], rbFresh] + rbOld[0].entries.dropFirst())]
+        + Array(rbOld.dropFirst())
+    let rbKey = WebChrome.rowKey(day: rbDay, index: 1)
+    let rbAnchor = libraryAnchor(key: rbKey, in: rbOld)          // 14:00 트랜스크립트 = 킥오프
+    // 요약이 나중에 도착해 항목이 달라져도 같은 회의다 — 그때야말로 선택을 지켜야 할 순간이다.
+    var rbSummarized = rbNew
+    let rbKick = rbNew[0].entries[2]
+    rbSummarized[0].entries[2] = LibraryEntry(day: rbKick.day, time: rbKick.time, title: rbKick.title,
+                                              kind: rbKick.kind, url: rbKick.url,
+                                              summaryURL: URL(fileURLWithPath: "/tmp/late-sum.md"),
+                                              audioURL: rbKick.audioURL)
+    check("library: 새 회의가 저장돼 순번이 밀려도 보던 회의를 계속 본다 (사용자 클릭은 안 건드린다)",
+          rbAnchor?.time == "14:00" && rbAnchor?.kind == .transcript
+              && libraryEntry(at: rbKey, in: rbNew)?.title == "새 회의"                 // 자리만 믿으면 새 회의가 열린다
+              && rebindSelection(days: rbNew, key: rbKey, anchor: rbAnchor, userMoved: false).key
+              == WebChrome.rowKey(day: rbDay, index: 2)                                  // 되짚어 따라간다
+              // 요약이 늦게 도착해 항목이 바뀌어도 놓지 않는다 (항목 전체를 신원으로 쓰면 여기서 놓친다).
+              && rebindSelection(days: rbSummarized, key: rbKey, anchor: rbAnchor, userMoved: false).key
+              == WebChrome.rowKey(day: rbDay, index: 2)
+              // 방금 다른 줄을 눌렀으면 자리를 믿는다 — 아니면 클릭이 앞 선택으로 되돌아간다.
+              && rebindSelection(days: rbNew, key: rbKey, anchor: rbAnchor, userMoved: true).key == rbKey
+              // 그 회의가 사라지면 선택을 놓는다 — 목록에 없는 문서가 오른쪽에 남으면 안 된다.
+              && rebindSelection(days: [LibraryDay(day: rbDay, entries: [rbOld[0].entries[0]])],
+                                 key: rbKey, anchor: rbAnchor, userMoved: false).key == nil)
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"
               && libraryClock(.nan) == "--:--")
     // Row/label decisions.
     let fix = libraryFixtureDays()
-    check("library: day labels and row text",
-          libraryDayLabel(day: "2026-03-02", today: "2026-03-02", yesterday: "2026-03-01") == "Today — 2026-03-02"
-              && libraryDayLabel(day: "2026-03-01", today: "2026-03-02", yesterday: "2026-03-01") == "Yesterday — 2026-03-01"
-              && libraryDayLabel(day: "2026-02-14", today: "2026-03-02", yesterday: "2026-03-01") == "2026-02-14"
-              && libraryRowSpec(fix[0].entries[0]) == LibraryRowSpec(icon: "newspaper", tint: .orange, text: "Daily digest", trailing: [])
-              && libraryRowSpec(fix[0].entries[1]) == LibraryRowSpec(icon: "text.bubble", tint: .neutral, text: "14:00  project kickoff", trailing: ["sparkles", "waveform"])
-              && libraryRowSpec(fix[0].entries[2]) == LibraryRowSpec(icon: "text.bubble", tint: .neutral, text: "10:30  daily standup", trailing: [])
-              && libraryRowSpec(fix[1].entries[0]) == LibraryRowSpec(icon: "waveform", tint: .purple, text: "17:52  (untitled)", trailing: [])
-              && libraryRowSpec(fix[1].entries[1]) == LibraryRowSpec(icon: "text.bubble", tint: .neutral, text: "16:00  (untitled)", trailing: ["waveform"]))
     // Ordering: the incident was a picked day coming back NEWEST-first. Digest heads the day, then
     // earliest→latest. Tests the pure sort directly (the disk scan just calls it).
     let ordU = URL(fileURLWithPath: "/tmp/ord.md")
@@ -736,10 +654,6 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     check("library: a day lists the digest first, then earliest→latest (not reverse)",
           librarySortedEntries(unordered).map { $0.time ?? "digest" } == ["digest", "09:00", "14:00"])
     // Row-icon color: non-blue by rule, and the common transcript is NOT a pale secondary gray.
-    check("library: row-icon tint is non-blue and the transcript icon is a strong label",
-          libraryTintColor(.neutral) == .labelColor && libraryTintColor(.orange) == .systemOrange
-              && libraryTintColor(.purple) == .systemPurple
-              && libraryTintColor(.neutral) != .secondaryLabelColor)
     check("library: filter keeps matching rows and drops empty days",
           libraryFiltered(fix, filter: "kickoff").count == 1
               && libraryFiltered(fix, filter: "kickoff").first?.entries.count == 1
@@ -788,200 +702,18 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && txScoped.count == 2                                                            // both days keep transcripts (not vacuous)
               && txScoped.flatMap(\.entries).count >= 3
               && txScoped.allSatisfy { $0.entries.allSatisfy { $0.kind == .transcript } })     // and audio-only rows are dropped
-    // The WINDOW wiring: segment 1 → digest-only, 0 → all (the mapping the pure test can't see).
-    let lw = LibraryWindow.shared
-    lw.loadFixtureForTest(libraryFixtureDays())
-    lw.setScopeForTest(1)
-    let dailyScoped = lw.shownDayCountForTest == 1
-    lw.setScopeForTest(0)
-    let allScoped = lw.shownDayCountForTest == 2
-    check("library: scope segment 1 → digest-only, 0 → all (window wiring)", dailyScoped && allScoped)
-    // Layout guard, same class of check as the Settings panes: nothing collapsed, nothing overlapping.
-    LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())
-    let issues = LibraryWindow.shared.layoutIssues()
-    check("library: no window control is collapsed or overlapping", issues.isEmpty)
-    // Alignment (the day-header-shifted-right bug): the date header must sit at or LEFT of the
-    // entry text — the shared cell's phantom 16pt icon gap used to push the header right of it.
-    if let inset = LibraryWindow.shared.dayHeaderTextInsetForTest() {
-        // The date must sit at its cell's leading edge (~2pt), NOT after a phantom 22pt icon gap.
-        check("library: day-header date is flush-left in its cell (no phantom icon indent)", inset < 10)
-    } else {
-        check("library: a day-header row is laid out for the alignment check", false)
-    }
-    for i in issues { elog("selftest: \(i)") }
+    // The WINDOW wiring: "요약만" 칩이 실제로 다이제스트만 남기고, 다시 누르면 전체로 돌아온다.
+    let scopeOn = applyWebEvent(.scope(digestOnly: true), to: WebLibraryState()).state
+    let scopeOff = applyWebEvent(.scope(digestOnly: false), to: scopeOn).state
+    check("library: 요약만 → digest-only, 해제 → 전체 (window wiring)",
+          libraryFiltered(fix, filter: "", onlyKind: scopeOn.digestOnly ? .digest : nil).count == 1
+              && libraryFiltered(fix, filter: "", onlyKind: scopeOff.digestOnly ? .digest : nil).count == 2
+              // 필터를 켜면 고른 줄을 놓는다 — 목록에 없는 문서가 오른쪽에 남으면 안 된다.
+              && applyWebEvent(.scope(digestOnly: true),
+                               to: WebLibraryState(selectedKey: "2026-03-02~1")).state.selectedKey == nil)
     // Player lifecycle WITHOUT audible playback (review P1: the whole subsystem was untested):
     // lazy load on prime, real duration on the clock, reset on row switch, a deleted file named
     // as missing, and the cleared/audio-only states laying out cleanly.
-    do {
-        let fm = FileManager.default
-        let wav = fm.temporaryDirectory.appendingPathComponent("lib-play-\(UUID().uuidString).wav")
-        if let w = try? SourceWriter(url: wav),
-           let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
-           let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 16000) {
-            buf.frameLength = 16000
-            for i in 0..<16000 { buf.floatChannelData![0][i] = sinf(Float(i) * 0.13) * 0.2 }
-            w.append(buf)   // exactly 1 s
-        }
-        var days = libraryFixtureDays()
-        days[1].entries[0] = LibraryEntry(day: "2026-03-01", time: "17:52", title: nil, kind: .audio,
-                                          url: wav, summaryURL: nil, audioURL: wav)
-        let lw = LibraryWindow.shared
-        lw.loadFixtureForTest(days)
-        lw.selectForTest(days[1].entries[0])
-        let audioRow = !lw.playerBarHiddenForTest && lw.docTextForTest.contains("Audio-only")
-        let audioLayout = lw.layoutIssues().isEmpty
-        lw.primePlayerForTest()
-        let loaded = lw.playerActiveForTest && lw.clockTextForTest.hasSuffix("0:01") && lw.seekMaxForTest > 0.9
-        lw.selectForTest(days[0].entries[2])   // a no-audio transcript row
-        let reset = !lw.playerActiveForTest && lw.playerBarHiddenForTest
-        let gone = fm.temporaryDirectory.appendingPathComponent("lib-gone-\(UUID().uuidString).wav")
-        lw.selectForTest(LibraryEntry(day: "2026-03-01", time: "09:00", title: nil, kind: .audio,
-                                      url: gone, summaryURL: nil, audioURL: gone))
-        lw.primePlayerForTest()
-        let missing = lw.clockTextForTest.contains("missing")
-        lw.selectForTest(nil)
-        // Nothing selected, but recordings exist → the pane shows the "select one" invite (not the
-        // previous doc, and not a blank half-built pane). Controls stay disabled.
-        let cleared = lw.playerBarHiddenForTest && !lw.openEnabledForTest
-            && lw.docTextForTest.contains("Select a recording")
-        check("library: player lazy-loads with real duration, resets on row switch, names a missing file",
-              audioRow && audioLayout && loaded && reset && missing && cleared)
-        try? fm.removeItem(at: wav)
-        // First-open transition (drives the REAL refresh path, not a pre-paint): start blank+empty like
-        // build()'s pre-scan showEntry(nil), then let a rescan discover recordings with NOTHING selected.
-        // The invite must appear only because refresh→applyFilter repaints it — delete that and this fails.
-        lw.loadFixtureForTest([])
-        lw.selectForTest(nil)
-        let blankBeforeScan = lw.docTextForTest.isEmpty
-        lw.setFixtureForTest(libraryFixtureDays())   // next scan sees recordings; no reselect
-        lw.refreshForTest()
-        let inviteAfterScan = lw.docTextForTest.contains("Select a recording")
-        // A day-pick / filter that empties the VISIBLE list must NOT keep inviting a pick from an empty
-        // left pane (it would contradict the "No recordings/No match" notice) — the review's P1. Drive the
-        // REAL calendar button + search field so this also guards their target-action wiring.
-        let pickedEmptyDay = lw.calendarPickForTest("2026-03-05")   // a real click on an empty day on the grid
-        let noInviteEmptyDay = !lw.docTextForTest.contains("Select a recording")
-        _ = lw.calendarClickClearForTest()   // real ✕ chip → clears the day filter
-        lw.setSearchForTest("zzz-no-such-match")   // real search field + its wired filterChanged action
-        let noInviteNoMatch = !lw.docTextForTest.contains("Select a recording")
-        lw.setSearchForTest("")   // clears back to the full list → the invite returns
-        let inviteBack = lw.docTextForTest.contains("Select a recording")
-        check("library: empty-pane invite tracks the VISIBLE list (first open yes; empty day/no-match no)",
-              blankBeforeScan && inviteAfterScan && pickedEmptyDay && noInviteEmptyDay && noInviteNoMatch && inviteBack)
-        // The nav-highlight fix (the "dead"/무반응 nav complaint). Build a FRESH window and assert Library
-        // is already filled + bold BEFORE any click — this guards build()'s own initial switchSection(.library)
-        // (the first-open paint), which a click-first test would mask. Then CLICK the real nav buttons and
-        // assert the selection moves. Break the startup paint, the wiring, or the style → fail.
-        lw.resetWindowForTest()
-        lw.loadFixtureForTest(libraryFixtureDays())
-        let initialNav = lw.navHighlightForTest   // no click yet → reflects build()'s startup paint
-        lw.clickNavForTest(.status)
-        let statusNav = lw.navHighlightForTest
-        lw.clickNavForTest(.library)
-        let libNav = lw.navHighlightForTest
-        check("library: Library is painted selected on open, and clicking a nav row moves the selection",
-              initialNav.activeFilled && initialNav.activeBold && initialNav.othersClear
-                  && statusNav.activeFilled && statusNav.activeBold && statusNav.othersClear
-                  && libNav.activeFilled && libNav.activeBold && libNav.othersClear)
-        // Stable-identity selection across a rescan (review Major): a summary landing on the SELECTED
-        // transcript changes its value (gains summaryURL) but not its (url, kind) — the preview must
-        // rebind to the fresh entry (picker now shown), not clear to the invite on a value-equality miss.
-        let tURL = URL(fileURLWithPath: "/tmp/id-\(UUID().uuidString).md")
-        let noSummary = LibraryDay(day: "2026-03-02", entries: [
-            LibraryEntry(day: "2026-03-02", time: "11:00", title: "topic", kind: .transcript,
-                         url: tURL, summaryURL: nil, audioURL: nil)])
-        lw.loadFixtureForTest([noSummary])
-        lw.selectForTest(noSummary.entries[0])
-        let pickerHiddenNoSummary = lw.docPickerHiddenForTest   // no summary yet → picker hidden
-        let withSummary = LibraryDay(day: "2026-03-02", entries: [
-            LibraryEntry(day: "2026-03-02", time: "11:00", title: "topic", kind: .transcript,
-                         url: tURL, summaryURL: tURL, audioURL: nil)])   // same (url, kind); summary landed
-        lw.setFixtureForTest([withSummary])
-        lw.refreshForTest()
-        check("library: a summary landing on the selected row rebinds it (not clears) across a rescan",
-              pickerHiddenNoSummary && lw.selectedURLForTest == tURL && !lw.docPickerHiddenForTest)
-        // Full-text search THROUGH the window: the index reads a real file's body, so a term that lives
-        // only in the body surfaces its row; and the search toggle collapses cleanly. (The pure matcher is
-        // tested above; this guards the wiring — the on-disk index + the expand/collapse controls.)
-        let ctURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mr-ct-\(UUID().uuidString).md")
-        try? "quarterly OKR review and the migration timeline".write(to: ctURL, atomically: true, encoding: .utf8)
-        lw.loadFixtureForTest([LibraryDay(day: "2026-03-02", entries: [
-            LibraryEntry(day: "2026-03-02", time: "10:00", title: "sync", kind: .transcript, url: ctURL, summaryURL: nil, audioURL: nil)])])
-        lw.expandSearchForTest("migration")   // only in the body, not the "sync" title
-        let bodyHit = lw.shownDayCountForTest == 1 && lw.searchFieldVisibleForTest && !lw.searchToggleVisibleForTest
-        lw.expandSearchForTest("zzz-absent-term")
-        let missWhenAbsent = lw.shownDayCountForTest == 0
-        lw.collapseSearchForTest()
-        let collapsedClean = !lw.searchFieldVisibleForTest && lw.searchToggleVisibleForTest && lw.shownDayCountForTest == 1
-        try? FileManager.default.removeItem(at: ctURL)
-        check("library: window full-text search reads the body index and the search field collapses cleanly",
-              bodyHit && missWhenAbsent && collapsedClean)
-        // Month mode: the toggle swaps to the full grid (chips rendered); leaving the Library section must
-        // bring the split (which HOLDS the Live/Status panes) back; the choice persists; a chip resolves
-        // to its entry. Break any of these and it fails.
-        lw.loadFixtureForTest(libraryFixtureDays())
-        lw.clickNavForTest(.library)
-        lw.setMonthModeForTest(true)
-        // Month mode swaps the calendar+list for the grid (both in the left pane); the split (doc pane on
-        // the right) stays up. EXACTLY 6 chips (2 days × 3) — a >= would mask a rebuild not clearing them.
-        let monthOn = lw.monthModeVisibleForTest && !lw.calendarVisibleForTest && !lw.listVisibleForTest
-            && lw.splitVisibleForTest && lw.monthChipCountForTest == 6
-        lw.clickNavForTest(.status)   // another section hides the grid; the split (Status pane) stays up
-        let splitBackOnStatus = !lw.monthModeVisibleForTest && lw.splitVisibleForTest
-        lw.clickNavForTest(.library)
-        let monthBackOnLibrary = lw.monthModeVisibleForTest
-        // A chip fills the shared RIGHT doc pane (a side panel, not a popover) — it STAYS in Month mode and
-        // selects the entry. An audio chip selects too (the doc pane's player surfaces); no dead popover.
-        let chip = lw.clickMonthChipForTest(onDay: "2026-03-02")
-        let chipResolves = chip != nil && lw.monthModeVisibleForTest && lw.selectedURLForTest == chip?.url
-        let audio = lw.clickMonthChipForTest(onDay: "2026-03-01")   // 17:52 audio is first on 2026-03-01
-        let audioResolves = audio?.kind == .audio && lw.monthModeVisibleForTest && lw.selectedURLForTest == audio?.url
-        // No spill at ANY size: every day cell must CLIP its chips, so a short cell can't paint onto the
-        // next row (the "UI 깨짐" the user hit; a single-size snapshot missed it). Structural, so deterministic.
-        lw.setMonthModeForTest(true)
-        let cellsClip = lw.monthCellClipIssuesForTest() == 0
-        // The centered "No match…" list label must NOT float over the grid: enter an empty search in List,
-        // then toggle to Month — the label has to hide (a mode toggle doesn't re-run the filter — review P1).
-        lw.setMonthModeForTest(false)
-        lw.setSearchForTest("zzz-no-such")
-        let labelShownInList = !lw.emptyLabelHiddenForTest
-        lw.setMonthModeForTest(true)
-        let labelHiddenInMonth = lw.emptyLabelHiddenForTest
-        lw.setSearchForTest("")
-        lw.setMonthModeForTest(false)
-        let monthOff = !lw.monthModeVisibleForTest && lw.calendarVisibleForTest && lw.listVisibleForTest
-        check("library: Month grid shows beside the doc; a chip (incl. audio) fills the doc pane, staying in Month",
-              monthOn && splitBackOnStatus && monthBackOnLibrary && chipResolves && audioResolves && monthOff
-                  && cellsClip && labelShownInList && labelHiddenInMonth)
-        // Copy: the REAL Copy button puts the shown doc's raw text on the clipboard, and is hidden when
-        // there's no doc to copy (never dead chrome). Drives the button + reads the pasteboard back.
-        let copyURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mr-copy-\(UUID().uuidString).md")
-        try? "# meeting\n\ndecisions: shipped".write(to: copyURL, atomically: true, encoding: .utf8)
-        lw.loadFixtureForTest([LibraryDay(day: "2026-03-02", entries: [
-            LibraryEntry(day: "2026-03-02", time: "10:00", title: "m", kind: .transcript, url: copyURL, summaryURL: nil, audioURL: nil)])])
-        lw.selectForTest(nil)
-        let copyHiddenNoDoc = lw.copyButtonHiddenForTest
-        lw.clickNavForTest(.library)
-        lw.selectForTest(LibraryEntry(day: "2026-03-02", time: "10:00", title: "m", kind: .transcript, url: copyURL, summaryURL: nil, audioURL: nil))
-        let prevClip = NSPasteboard.general.string(forType: .string)   // don't clobber the user's real clipboard
-        NSPasteboard.general.clearContents()
-        lw.clickCopyForTest()
-        let copied = NSPasteboard.general.string(forType: .string)
-        // Copy must be HIDDEN for an audio-only row (its "doc" is a .wav — reading it as text yields nothing).
-        lw.selectForTest(LibraryEntry(day: "2026-03-02", time: "17:00", title: nil, kind: .audio, url: copyURL, summaryURL: nil, audioURL: copyURL))
-        let copyHiddenForAudio = lw.copyButtonHiddenForTest
-        NSPasteboard.general.clearContents()
-        if let prevClip { NSPasteboard.general.setString(prevClip, forType: .string) }   // restore
-        try? FileManager.default.removeItem(at: copyURL)
-        check("library: Copy copies the shown text doc, hides for no-doc AND for audio (never a dead button)",
-              copyHiddenNoDoc && copyHiddenForAudio && copied == "# meeting\n\ndecisions: shipped")
-        // NO blue: the accent recurs through NSSegmentedControl's selected segment, which an offscreen
-        // snapshot never draws — so assert it STRUCTURALLY (the toggles are the monochrome MonoSegmented,
-        // and no default-key blue button exists). This is the detection the eyeball QA could not do.
-        check("library: no accent-blue control in the window (segmented toggles are monochrome)",
-              lw.accentControlCountForTest == 0)
-        LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())   // restore the rich default
-    }
     // Transcript stamps: parsing, the clock→offset decision, and the seek-link scheme.
     check("transcript: stamp parsing accepts the saved shape, rejects whisper ranges/garbage",
           transcriptLineStamp("[14:01:12] Me: hi")?.clockSeconds == 50472
@@ -1154,119 +886,5 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && librarySummarySlot(kind: .digest, hasInvocation: false, writesSummaryFile: false,
                                     hasSummary: false, phase: .running).spinning == false)
     // Header-action wiring, driven like a user (scenario-style: the holes live in the wiring).
-    do {
-        let lw = LibraryWindow.shared
-        let fix = libraryFixtureDays()
-        // Prefs OFF (the ephemeral store's default): no slot anywhere; Export tracks the row kind.
-        lw.loadFixtureForTest(fix)   // selects the rich transcript row
-        let offHidden = lw.rerunButtonTitleForTest == nil && lw.exportEnabledForTest
-        lw.selectForTest(fix[0].entries[0])   // digest
-        let digestOff = lw.rerunButtonTitleForTest == nil && !lw.exportEnabledForTest
-        // Built-in summary mode: the slot appears on transcript rows only, titled by summary presence.
-        Pref.d.set("summary", forKey: Pref.postProcessMode)
-        lw.selectForTest(fix[0].entries[1])   // transcript with a summary
-        let ready = lw.rerunButtonTitleForTest == "Re-run summary" && !lw.rerunSpinningForTest
-            && lw.rerunStatusForTest == nil
-        lw.selectForTest(fix[0].entries[2])   // transcript without one
-        let readyNoSum = lw.rerunButtonTitleForTest == "Summarize"
-        lw.selectForTest(fix[0].entries[0])   // digest — still hidden with the mode on
-        let digestOn = lw.rerunButtonTitleForTest == nil
-        let layoutOK = lw.layoutIssues().isEmpty   // the widened strip still lays out cleanly
-        check("library: export/re-run enablement derives from the row + prefs (one decision)",
-              offHidden && digestOff && ready && readyNoSum && digestOn && layoutOK)
-
-        func pump(_ cond: () -> Bool) {
-            let deadline = Date().addingTimeInterval(2)
-            while !cond(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
-        }
-        // A run: spinner while running; success RESCANS (the fixture gains its summary mid-run,
-        // like the real disk would) and re-finds the user's row — proving reselect, not merely
-        // that the selection was never at risk (review: the old fixture never changed).
-        SummaryStatus.shared.resetForTest()
-        var noSum = libraryFixtureDays()
-        noSum[0].entries[1].summaryURL = nil
-        lw.setFixtureForTest(noSum)
-        lw.refresh()
-        lw.selectForTest(noSum[0].entries[1])
-        let readyBefore = lw.rerunButtonTitleForTest == "Summarize"
-        var ranCmd: String?
-        lw.runCommandForTest = { cmd, done in
-            ranCmd = cmd
-            lw.setFixtureForTest(libraryFixtureDays())   // the summary "appears on disk"
-            done(0)
-        }
-        lw.rerunClickForTest()
-        let spinning = lw.rerunSpinningForTest && lw.rerunButtonTitleForTest == nil
-            && lw.rerunStatusForTest == "Summarizing…"
-        let layoutRunning = lw.layoutIssues().isEmpty   // the spinner is walked by the guard now
-        pump { !lw.rerunSpinningForTest }
-        let succeeded = lw.rerunButtonTitleForTest == "Re-run summary"   // fresh entry HAS a summary
-            && lw.rerunStatusForTest == nil
-            && lw.openEnabledForTest   // …and the selection survived the rescan via reselect
-            && (ranCmd?.contains("library-fixture") ?? false)
-        // A failing run: the reason (the runner's own words, from its .partial) lands in the header.
-        let out = summaryOutputPath(transcriptPath: fix[0].entries[1].url.path, outDir: "")
-        lw.runCommandForTest = { _, done in
-            try? "fixture: not logged in".write(toFile: out + ".partial", atomically: true, encoding: .utf8)
-            done(1)
-        }
-        lw.rerunClickForTest()
-        pump { !lw.rerunSpinningForTest && lw.rerunStatusForTest != nil }
-        let failed = lw.rerunStatusForTest == "Summary failed — fixture: not logged in"
-            && lw.rerunButtonTitleForTest == "Re-run summary"   // retry stays one click away
-            && !FileManager.default.fileExists(atPath: out + ".partial")   // the orphan was reaped
-        check("library: re-run summary — spinner while running, refresh re-finds the row, failure names the reason",
-              readyBefore && spinning && layoutRunning && succeeded && failed)
-        // The ENGINE's in-flight run for the same file parks the button — one registry, no second
-        // racing run onto the same .partial files (review P0).
-        SummaryStatus.shared.resetForTest()
-        lw.resetRerunForTest()
-        SummaryStatus.shared.beginRun(path: fix[0].entries[1].url.path)
-        lw.selectForTest(fix[0].entries[1])
-        let engineParked = lw.rerunSpinningForTest && lw.rerunButtonTitleForTest == nil
-        var racedDuringEngineRun = false
-        lw.runCommandForTest = { _, done in racedDuringEngineRun = true; done(0) }
-        lw.rerunClickForTest()   // must refuse — the engine already owns this file
-        SummaryStatus.shared.endRun(path: fix[0].entries[1].url.path)
-        lw.selectForTest(fix[0].entries[1])
-        let engineDone = lw.rerunButtonTitleForTest == "Re-run summary" && !lw.rerunSpinningForTest
-        // An engine failure recorded in SummaryStatus surfaces here too — an overnight "Summary
-        // failed" must be visible in the Library, not only as a long-dismissed notification.
-        SummaryStatus.shared.failed(fix[0].entries[1].url.lastPathComponent, at: Date(), reason: "no runner")
-        lw.selectForTest(fix[0].entries[1])
-        let engineFailShown = lw.rerunStatusForTest == "Summary failed — no runner"
-        check("library: the engine's run parks the button; its failure surfaces in the header",
-              engineParked && !racedDuringEngineRun && engineDone && engineFailShown)
-        lw.runCommandForTest = nil
-        lw.resetRerunForTest()
-        SummaryStatus.shared.resetForTest()
-        Pref.d.removeObject(forKey: Pref.postProcessMode)
-    }
     // Seek links drive the player (wiring): click → lazy-load, seek (clamped), play — muted here.
-    do {
-        let fm = FileManager.default
-        let wav = fm.temporaryDirectory.appendingPathComponent("lib-seek-\(UUID().uuidString).wav")
-        if let w = try? SourceWriter(url: wav),
-           let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false),
-           let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 16000) {
-            buf.frameLength = 16000
-            for i in 0..<16000 { buf.floatChannelData![0][i] = sinf(Float(i) * 0.13) * 0.2 }
-            w.append(buf)   // exactly 1 s
-        }
-        let lw = LibraryWindow.shared
-        lw.selectForTest(LibraryEntry(day: "2026-03-02", time: "14:00", title: "project kickoff",
-                                      kind: .transcript, url: URL(fileURLWithPath: "/tmp/library-fixture.md"),
-                                      summaryURL: nil, audioURL: wav))
-        lw.primePlayerForTest()
-        lw.mutePlayerForTest()
-        let seeked = lw.clickLinkForTest(URL(string: "macrec-seek:600")!)
-        let clamped = lw.playerTimeForTest > 0.5 && lw.playerPlayingForTest // 600 s clamps into the 1 s file
-        let foreign = !lw.clickLinkForTest(URL(string: "https://example.com/x")!)
-        let zero = lw.clickLinkForTest("macrec-seek:0") && lw.playerTimeForTest < 0.5
-        lw.selectForTest(nil)
-        check("library: a stamp click loads, seeks (clamped) and plays; foreign links fall through",
-              seeked && clamped && foreign && zero && !lw.playerActiveForTest)
-        try? fm.removeItem(at: wav)
-        LibraryWindow.shared.loadFixtureForTest(libraryFixtureDays())   // restore the rich default
-    }
 }

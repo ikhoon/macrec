@@ -15,6 +15,9 @@ struct WebLibraryState: Equatable {
     /// 삭제 확인을 기다리는 줄. nil이 아닌 동안만 "지웁니다" 버튼이 존재한다 — 확인을 거치지
     /// 않은 삭제 버튼은 화면에 아예 없다.
     var pendingDelete: String?
+    /// 지금 보고 있는 문서. nil이면 "회의를 열 때" 옵션이 정한 쪽이다 — 창이 고른 값을 여기에
+    /// 미리 채워 넣으면 옵션을 바꿔도 이미 열려 있던 회의가 옛 선택에 붙잡힌다.
+    var docTab: String?
 }
 
 /// 이벤트 하나가 상태를 어떻게 바꾸는지. 순수 함수라서 창을 띄우지 않고 통째로 시험할 수 있고,
@@ -25,6 +28,9 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
     case .open(let key):
         n.selectedKey = key
         n.section = "library"   // 목록의 줄을 누르는 것은 라이브러리로 가겠다는 뜻이다
+        // 다른 회의를 열면 문서 선택은 기본으로 돌아간다. 앞 회의에서 트랜스크립트를 봤다는
+        // 이유로 요약만 있는 다음 회의가 빈 화면으로 열리면 안 된다.
+        if key != s.selectedKey { n.docTab = nil }
     case .go(let section):
         n.section = section
     case .view(let month):
@@ -57,10 +63,65 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
         guard n.pendingDelete == key else { return (n, false) }
         n.pendingDelete = nil
         n.selectedKey = nil
+    case .doc(let tab):
+        n.docTab = tab
     case .export:
         return (n, false)
-    case .set, .seek, .live:
-        return (n, false)   // 옵션 저장·탐색·세션 토글은 부르는 쪽이 처리한다
+    case .set, .seek, .live, .act, .checkbox:
+        return (n, false)   // 옵션 저장·탐색·토글·상태 행동·체크박스는 부르는 쪽이 처리한다
     }
     return (n, n != s)
+}
+
+// MARK: - 선택을 다시 붙이기
+
+/// 자리로 지목한 줄을 찾는다. 없으면 nil — 필터가 바뀌어 사라진 줄을 계속 그리지 않는다.
+func libraryEntry(at key: String?, in days: [LibraryDay]) -> LibraryEntry? {
+    guard let key, let sep = key.lastIndex(of: "~"),
+          let i = Int(key[key.index(after: sep)...]) else { return nil }
+    let day = String(key[key.startIndex ..< sep])
+    guard let d = days.first(where: { $0.day == day }), i < d.entries.count else { return nil }
+    return d.entries[i]
+}
+
+/// 목록이 바뀐 뒤에도 같은 회의를 다시 찾기 위한 신원.
+///
+/// 파일 경로는 신원이 못 된다. 타이틀러가 회의 제목을 알아내면 파일을 rename 하고(`2026-08-20-1300.md`
+/// → `2026-08-20-1300-Book-class.md`), 그러면 URL이 통째로 바뀐다. 항목 전체도 못 쓴다 — 요약이
+/// 나중에 도착하면 `summaryURL`이 채워져 항목이 달라지는데, 그때야말로 선택을 지켜야 할 순간이다.
+/// 날짜·시각·종류는 그 셋을 다 겪고도 그대로다. 같은 분에 같은 종류가 둘일 때만 자리가 동점을 가른다.
+struct LibraryAnchor: Equatable {
+    var day: String
+    var time: String?
+    var kind: LibraryEntry.Kind
+    var index: Int
+}
+
+func libraryAnchor(key: String?, in days: [LibraryDay]) -> LibraryAnchor? {
+    guard let key, let sep = key.lastIndex(of: "~"),
+          let i = Int(key[key.index(after: sep)...]),
+          let e = libraryEntry(at: key, in: days) else { return nil }
+    return LibraryAnchor(day: String(key[key.startIndex ..< sep]), time: e.time, kind: e.kind, index: i)
+}
+
+/// 목록이 바뀐 뒤에도 같은 회의에 선택을 다시 붙인다.
+///
+/// 행의 신원은 자리(`날짜~순번`)다. 그 날 회의가 하나 더 저장되면 순번이 밀리고, 읽고 있던 문서가
+/// 소리 없이 다른 회의로 바뀐다 — 녹음이 한 시간마다 떨어지는 앱에서 이건 가만히 있어도 일어난다.
+/// 사용자가 방금 다른 줄을 눌렀을 때(`userMoved`)는 자리를 믿는다. 그때 되짚으면 방금 누른 줄을 앞
+/// 선택으로 되돌려 버린다. 그 회의가 목록에서 사라졌으면 선택을 놓는다.
+func rebindSelection(days: [LibraryDay], key: String?, anchor: LibraryAnchor?, userMoved: Bool)
+    -> (key: String?, anchor: LibraryAnchor?)
+{
+    if userMoved || anchor == nil { return (key, libraryAnchor(key: key, in: days)) }
+    guard let anchor else { return (key, nil) }
+    guard let d = days.first(where: { $0.day == anchor.day }) else { return (nil, nil) }
+    let hits = d.entries.enumerated()
+        .filter { $0.element.time == anchor.time && $0.element.kind == anchor.kind }
+    // 같은 분에 같은 종류가 둘이면 원래 자리에 가장 가까운 것. 흔치 않지만 스캔이 `-2` 접미사로
+    // 두 파일을 만들 수 있고, 그때 아무 쪽이나 고르면 절반의 확률로 다른 회의가 열린다.
+    guard let hit = hits.min(by: { abs($0.offset - anchor.index) < abs($1.offset - anchor.index) })
+    else { return (nil, nil) }
+    return (WebChrome.rowKey(day: d.day, index: hit.offset),
+            LibraryAnchor(day: d.day, time: anchor.time, kind: anchor.kind, index: hit.offset))
 }
