@@ -53,12 +53,13 @@ enum WebChrome {
     /* ---- list ---- */
     .list{background:var(--bg);border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
     .lhead{display:flex;gap:8px;padding:46px 15px 11px;border-bottom:1px solid var(--line);flex:none}
-    .seg{display:inline-flex;border-radius:7px;overflow:hidden;font-size:12px;background:var(--seg)}
+    .seg{display:inline-flex;flex:none;border-radius:7px;overflow:hidden;font-size:12px;background:var(--seg)}
     .seg a{padding:5px 10px;display:flex;align-items:center;color:var(--dim);cursor:default}
     .seg a.on{background:var(--sigbg);color:var(--sig);font-weight:600}
     /* 칩은 세그먼트와 다르게 생겨야 한다 — 하나짜리 스위치지 배타 선택이 아니다 */
+    /* 알약 안에서 줄을 바꾸지 않는다 — "Re-run summary"가 두 줄이 되면 버튼이 아니라 문단으로 보인다 */
     .chip{font-size:12px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);
-          color:var(--dim);cursor:default}
+          color:var(--dim);cursor:default;white-space:nowrap}
     /* 오른쪽 끝으로 미는 것은 그 줄의 첫 칩 하나뿐이다. `.chip` 자체에 margin-left:auto를 두었더니
        한 줄에 칩이 여럿일 때 서로를 화면 양끝으로 밀어냈다 — 내보내기와 삭제가 두 뼘 떨어져 있었다. */
     .lhead .chip{margin-left:auto}
@@ -209,13 +210,18 @@ enum WebChrome {
     /* ---- 문서 머리의 행동 ---- */
     /* 위로 당기지 않는다. 창 위 34pt는 창을 끄는 띠(WindowDragStrip)라 그 안의 것은 눌리지 않는다 —
      내보내기·삭제 버튼의 윗부분이 실제로 죽어 있었다. */
-    .dact{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin:0 0 18px}
+    /* 칩이 다섯 개가 되는 조합이 있다(전환 + 요약 다시 + 실패 이유 + 내보내기 + 삭제). 좁은 창에서
+       줄바꿈을 막으면 세그먼트가 눌려 "트랜스크립트" 탭이 통째로 잘려 사라졌다 — 그려졌는데 안
+       보이는, 죽은 컨트롤과 구별되지 않는 상태다. 넘치면 다음 줄로 간다. */
+    .dact{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center;margin:0 0 18px}
     /* 문서 전환은 왼쪽 끝, 내보내기·삭제는 오른쪽 끝. 무엇을 보는지와 무엇을 하는지는 다른 일이다 */
     .docseg{margin-right:auto}
     /* 도는 중에는 누를 것이 아니라 알리는 것이다 — 링크가 아니라 표시다 */
     .chip.busy{color:var(--tm);border-style:dashed}
     @media (prefers-reduced-motion:no-preference){ .chip.busy{animation:br 1.6s ease-in-out infinite} }
-    .dstat{font-size:12px;color:var(--warn);align-self:center}
+    /* 실패 이유는 길다. 알약들 사이에서 세 줄로 늘어나면 줄 전체가 흐트러지므로, 넘치면 제 줄을
+       통째로 쓴다. */
+    .dstat{font-size:12px;color:var(--warn);align-self:center;flex:1 1 100%;text-align:right;order:9}
     .dact.warn{justify-content:flex-start;background:#241C1C;border:1px solid #3A2A2A;
                border-radius:9px;padding:11px 13px;margin:0 0 20px}
     .dwarn{font-size:12.5px;color:var(--tm);margin-right:auto}

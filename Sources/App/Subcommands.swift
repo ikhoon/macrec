@@ -458,6 +458,21 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
                                 ("month", NSSize(width: 1320, height: 900), month),
                                 ("default", NSSize(width: 1320, height: 860), html),
                                 ("small", NSSize(width: 900, height: 560), html),
+                                // 문서 머리에 칩이 다 나온 좁은 창 — 전환 + 요약 다시 + 실패 이유 +
+                                // 내보내기 + 삭제. 겹치거나 넘치는지는 이 조합에서만 보인다.
+                                ("crowded", NSSize(width: 820, height: 620),
+                                 WebChrome.libraryPage(days: days, selectedKey: sumKey,
+                                                       body: WebChrome.docActions(
+                                                           rowKey: sumKey, canExport: true, pendingDelete: false,
+                                                           tabs: docTabs, currentTab: "summary",
+                                                           summary: librarySummarySlot(
+                                                               kind: .transcript, hasInvocation: true,
+                                                               writesSummaryFile: true, hasSummary: true,
+                                                               phase: .failed("runner exited 1")))
+                                                           + WebDetail.renderBody(SnapshotFixture.summaryMD,
+                                                                                  baseURL: URL(fileURLWithPath: "/tmp/s.md")),
+                                                       today: "2026-03-02", yesterday: "2026-03-01",
+                                                       capture: ("Recording · mic 40%", "ok"))),
                                 ("digest", NSSize(width: 1320, height: 900), dhtml),
                                 ("view", NSSize(width: 1320, height: 860), viewPage),
                                 // 한국어로도 한 장. 영어만 렌더하면 번역이 화면에서 어떻게 앉는지를
