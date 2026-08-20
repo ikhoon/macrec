@@ -413,6 +413,9 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
               "speech":[{"speaker":"나","seconds":4380},{"speaker":"상대","seconds":7140}]}}
     """
     let digest = parseDigestSidecar(sidecar).map { WebChrome.digestSpaceHTML($0) } ?? "<p>사이드카 파싱 실패</p>"
+    // 타임라인은 같은 하루의 다른 읽기다. 표에만 있고 화면이 없어서 고르면 공간안이 나오던 갈래라,
+    // 렌더해서 눈으로 봐야 다시 죽지 않는다.
+    let timeline = parseDigestSidecar(sidecar).map { WebChrome.digestTimelineHTML($0) } ?? ""
     let html = WebChrome.libraryPage(days: days, selectedKey: WebChrome.rowKey(day: days[0].day, index: 1), body: body,
                                      today: "2026-03-02", yesterday: "2026-03-01",
                                      capture: ("녹음 중 · 마이크 40%", "ok"))
@@ -489,6 +492,12 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
                                 // (줄바꿈, 폭, 잘림) 영원히 안 보게 된다 — 셀프테스트는 문자열만 본다.
                                 ("korean", NSSize(width: 1320, height: 860), koreanPage),
                                 ("nomatch", NSSize(width: 1320, height: 860), noMatch),
+                                ("timeline", NSSize(width: 1320, height: 900),
+                                 WebChrome.libraryPage(days: days,
+                                                       selectedKey: WebChrome.rowKey(day: days[0].day, index: 0),
+                                                       body: timeline, today: "2026-03-02",
+                                                       yesterday: "2026-03-01",
+                                                       capture: ("Recording · mic 40%", "ok"))),
                                 ("status", NSSize(width: 1320, height: 860), statusPage),
                                 ("summary", NSSize(width: 1320, height: 900), sumPage)]
     {

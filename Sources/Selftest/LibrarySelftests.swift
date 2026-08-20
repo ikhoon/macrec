@@ -824,6 +824,30 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               // 오디오가 없으면 조일 것이 없다. 그래도 정시는 이름보다 낫다.
               && transcriptAudioStartSeconds(firstStamp: 12 * 3600 + 28, lastStamp: 12 * 3600 + 3000,
                                              audioDuration: nil) == 12 * 3600)
+    // 다이제스트의 세 갈래는 실제로 달라야 한다. "타임라인"은 표에만 있고 화면이 없어서, 고르면
+    // 공간안이 그대로 나왔다 — 보기 화면에 떠 있는데 눌러도 아무 일 없는 선택지였다.
+    do {
+        let side = """
+        {"date":"2026-03-02","decisions":[{"text":"ship one","meeting":"kickoff"}],
+         "actionItems":[{"text":"draft","owner":"me","done":false}],
+         "facts":{"recordedSeconds":3600,
+                  "meetings":[{"title":"kickoff","startSeconds":50400,"seconds":3600}],
+                  "speech":[{"speaker":"me","seconds":100}]}}
+        """
+        let m = parseDigestSidecar(side)
+        let space = m.map { WebChrome.digestSpaceHTML($0) } ?? ""
+        let line = m.map { WebChrome.digestTimelineHTML($0) } ?? ""
+        check("다이제스트: 공간안과 타임라인이 실제로 다른 화면이다",
+              !space.isEmpty && !line.isEmpty && space != line
+                  // 머리(날짜·숫자·띠)는 둘이 나눠 쓴다 — 같은 하루가 무엇인지 말하는 곳은 하나다.
+                  && space.contains("Mar 2") && line.contains("Mar 2")
+                  && space.contains("dband") && line.contains("dband")
+                  // 공간안은 결정/할 일 두 열, 타임라인은 시간 순서만.
+                  && space.contains("dbody") && !line.contains("dbody")
+                  && line.contains("class=\"vt\"")
+                  // 회의가 하나도 없는 날에도 타임라인이 빈 껍데기로 남지 않는다.
+                  && WebChrome.digestTimelineHTML(DigestModel()).contains(t("No meetings recorded.")))
+    }
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"

@@ -125,6 +125,7 @@ let uiText: [String: [String: String]] = [
     "None.": ["ko": "없습니다.", "ja": "ありません。"],
     "No decisions": ["ko": "결정 없음", "ja": "決定なし"],
     "The day's flow": ["ko": "하루의 흐름", "ja": "一日の流れ"],
+    "No meetings recorded.": ["ko": "기록된 회의가 없습니다.", "ja": "記録された会議はありません。"],
     "Full transcript": ["ko": "전체 트랜스크립트", "ja": "全文文字起こし"],
 
     // 라이브

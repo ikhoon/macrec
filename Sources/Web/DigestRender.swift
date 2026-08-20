@@ -148,17 +148,7 @@ extension WebChrome {
         }.joined()
         return """
         <div class="dg">
-          <div class="dband">
-            <div class="eyebrow">\(t("Digest"))</div>
-            <div class="ddate">\(esc(dayHeadline(m.date)))</div>
-            <div class="figs">
-              \(fig("\(m.meetings.count)", t("items"), t("Meetings")))
-              \(fig(spanNumber(m.recordedSeconds), spanUnit(m.recordedSeconds), t("Recorded")))
-              \(fig("\(m.decisions.count)", "", t("Decisions")))
-              \(fig("\(done)", "/\(m.tasks.count)", t("To do")))
-            </div>
-            \(dayStripHTML(m.meetings))
-          </div>
+          \(digestBandHTML(m))
           <div class="dbody">
             <section>
               <div class="dlab">\(t("Decisions")) \(m.decisions.count)</div>
@@ -186,6 +176,37 @@ extension WebChrome {
 
     /// 하루 띠 — 막대만 있으면 장식이다. 시간 눈금과 회의 이름을 함께 둬야 정보가 된다.
     /// 축은 24시간이 아니라 그날 첫 회의~마지막 회의를 편다(정시 눈금은 그 안의 것만 찍는다).
+    /// 하루의 머리 — 날짜와 숫자 넷과 띠. 공간안과 타임라인이 같은 하루를 다르게 읽을 뿐이므로,
+    /// 그 하루가 무엇인지 말하는 머리는 하나여야 한다.
+    static func digestBandHTML(_ m: DigestModel) -> String {
+        let done = m.tasks.filter(\.done).count
+        return """
+        <div class="dband">
+          <div class="eyebrow">\(t("Digest"))</div>
+          <div class="ddate">\(esc(dayHeadline(m.date)))</div>
+          <div class="figs">
+            \(fig("\(m.meetings.count)", t("items"), t("Meetings")))
+            \(fig(spanNumber(m.recordedSeconds), spanUnit(m.recordedSeconds), t("Recorded")))
+            \(fig("\(m.decisions.count)", "", t("Decisions")))
+            \(fig("\(done)", "/\(m.tasks.count)", t("To do")))
+          </div>
+          \(dayStripHTML(m.meetings))
+        </div>
+        """
+    }
+
+    /// 타임라인. 같은 하루를 결정/할 일로 접지 않고 시간 순서로 편다 — "무엇이 정해졌나"가 아니라
+    /// "무슨 일이 있었나"를 묻는 사람의 화면이다.
+    ///
+    /// 이 갈래는 표에만 있고 화면이 없었다. 보기 옵션에 "타임라인"이 떠 있는데 고르면 공간안이
+    /// 그대로 나왔다 — 눌러도 아무 일 없는 선택지였다.
+    static func digestTimelineHTML(_ m: DigestModel) -> String {
+        let flow = dayFlowHTML(m)
+        return "<div class=\"dg\">\(digestBandHTML(m))"
+            + (flow.isEmpty ? "<div class=\"sbody\"><p class=\"none\">\(t("No meetings recorded."))</p></div>" : flow)
+            + "</div>"
+    }
+
     static func dayStripHTML(_ meetings: [DigestModel.Meeting]) -> String {
         guard !meetings.isEmpty,
               let lo = meetings.map(\.startSeconds).min(),

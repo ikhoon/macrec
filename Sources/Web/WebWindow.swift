@@ -399,7 +399,8 @@ extension WebWindow {
            let side = try? String(contentsOfFile: structuredSidecarPath(digestPath: e.url.path), encoding: .utf8),
            let model = parseDigestSidecar(side)
         {
-            return WebChrome.digestSpaceHTML(model)
+            return digestView == "timeline" ? WebChrome.digestTimelineHTML(model)
+                : WebChrome.digestSpaceHTML(model)
         }
         // 요약은 마크다운 그대로. 스탬프 채점(scoreHTML)은 트랜스크립트의 모양이지 요약의 모양이
         // 아니다.
