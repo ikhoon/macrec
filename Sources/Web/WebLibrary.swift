@@ -78,6 +78,9 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
     case .set, .seek, .live, .act, .checkbox, .play:
         return (n, false)   // 옵션 저장·탐색·재생·상태 행동·체크박스는 부르는 쪽이 처리한다
     }
+    // 삭제 확인은 고른 줄의 문서 머리에서만 보인다. 선택이 사라지면 그 화면도 사라지므로, 확인은
+    // 물어볼 곳 없이 켜진 채로 남는다 — 들어갈 수는 있는데 나올 수 없는 상태다.
+    if n.selectedKey == nil { n.pendingDelete = nil }
     return (n, n != s)
 }
 

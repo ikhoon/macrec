@@ -784,6 +784,14 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && applyWebEvent(.find(query: ""), to: inMonth).state.monthMode)
     // 빈 화면. 셋은 서로 다른 이유이고 서로 다른 화면이 필요하다 — 전에는 어느 경우든 문서 칸에
     // "왼쪽에서 하나 고르세요"였고, 목록이 비어 있을 때 그것은 거짓말이다. 고를 것이 없다.
+    // 확인을 켜 놓고 선택을 놓으면, 물어볼 곳 없이 켜진 채로 남는다 — 들어갈 수는 있는데 나올 수
+    // 없는 상태다. 배선 전체를 몰아 보다 나왔다.
+    let armed = applyWebEvent(.confirmDelete(rowKey: "d~1"),
+                              to: WebLibraryState(selectedKey: "d~1")).state
+    check("삭제 확인: 선택을 놓으면 확인도 함께 풀린다",
+          armed.pendingDelete == "d~1"
+              && applyWebEvent(.find(query: "x"), to: armed).state.pendingDelete == nil
+              && applyWebEvent(.scope(digestOnly: true), to: armed).state.pendingDelete == nil)
     check("빈 화면: 비어 있는 이유를 구분하고, 걸러서 빈 화면에는 빠져나갈 길이 있다",
           libraryEmptyReason(hasAny: true, shownEmpty: false, query: "", digestOnly: false) == .notEmpty
               && libraryEmptyReason(hasAny: false, shownEmpty: true, query: "", digestOnly: false) == .never
@@ -860,6 +868,63 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                                                               summaryURL: nil, audioURL: nil),
                                       count: WebChrome.monthCellChipLimit + 2),
                                 max: WebChrome.monthCellChipLimit).chips.count == WebChrome.monthCellChipLimit)
+    // 창을 통째로 몰아 본다 — 이벤트가 상태를 바꾸고 상태가 화면을 바꾸는 그 고리 전체.
+    //
+    // 지금까지의 검사는 조각을 본다: 주소가 이벤트가 되는지(webEvent), 이벤트가 상태를 바꾸는지
+    // (applyWebEvent), 상태가 HTML이 되는지(WebChrome). 셋 다 통과하면서 가운데 배선이 끊어져
+    // 있을 수 있다 — 실제로 liveLinesHTML은 아무 데서도 대입되지 않아 라이브 화면이 늘 비어
+    // 있었고, 조각 검사는 전부 초록이었다. 그래서 진짜 창에 이벤트를 넣고 나온 화면을 읽는다.
+    do {
+        let w = WebWindow.shared
+        let savedScan = w.scanForWindow
+        let savedState = w.state
+        let fix = libraryFixtureDays()
+        w.scanForWindow = { fix }
+        w.healthSample = { HealthInputs() }
+        w.state = WebLibraryState()
+        w.wireLibrary()
+        func page() -> String { w.pageSource?() ?? "" }
+        func send(_ e: WebEvent) { w.onEvent?(e) }
+
+        let opened = page()                                    // 아무것도 안 고른 첫 화면
+        send(.open(rowKey: WebChrome.rowKey(day: fix[0].day, index: 1)))
+        let onKickoff = page()                                 // "project kickoff"를 고른 화면
+        send(.go(section: "status"))
+        let onStatus = page()
+        send(.go(section: "view"))
+        let onView = page()
+        send(.go(section: "library"))
+        send(.view(month: true))
+        let onMonth = page()
+        send(.find(query: "kickoff"))
+        let onSearch = page()
+        send(.find(query: "존재하지-않는-말"))
+        let onNoMatch = page()
+        send(.find(query: ""))
+        // 검색을 지우면 선택도 놓는다. 삭제 확인은 고른 줄의 머리에만 있으므로 다시 골라야 한다.
+        send(.open(rowKey: WebChrome.rowKey(day: fix[0].day, index: 1)))
+        send(.confirmDelete(rowKey: WebChrome.rowKey(day: fix[0].day, index: 1)))
+        let onConfirm = page()
+        send(.cancelDelete)
+        let afterCancel = page()
+
+        w.scanForWindow = savedScan
+        w.state = savedState
+        check("웹 창: 이벤트를 넣으면 화면이 실제로 그만큼 바뀐다 (배선 전체)",
+              opened.contains(t("Pick one on the left."))                        // 고른 것이 없다
+                  && !onKickoff.contains(t("Pick one on the left."))
+                  && onKickoff.contains("project kickoff")                       // 고른 회의가 본문에 있다
+                  && onKickoff.contains("macrec-delete-ask:")                    // 행동 줄이 붙는다
+                  && onStatus.contains("macrec-act:")                            // 상태의 버튼
+                  && onView.contains("macrec-set:\(UILang.key)/ko")              // 보기의 언어 줄
+                  && onMonth.contains("class=\"month\"")                         // 달력
+                  && !onMonth.contains("class=\"rows\"")                         // 목록은 내려간다
+                  && onSearch.contains("project kickoff")                        // 검색이 걸린다
+                  && !onSearch.contains("class=\"month\"")                       // 검색은 목록으로 내려온다
+                  && onNoMatch.contains("macrec-find:")                          // 빠져나갈 길
+                  && onConfirm.contains("macrec-delete-do:")                     // 확인 화면
+                  && !afterCancel.contains("macrec-delete-do:"))                 // 물리면 사라진다
+    }
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"

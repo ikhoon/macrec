@@ -127,8 +127,10 @@ enum WebChrome {
     .meta{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:18px}
     .meta b{display:block;font-size:10.5px;letter-spacing:.09em;color:var(--dim);font-weight:600;margin-bottom:2px}
     .meta span span{color:var(--tm);font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace}
-    .say{display:grid;grid-template-columns:max-content max-content 1fr;gap:0 12px;padding:4px 8px;
-         margin:0 -8px;border-radius:5px;border-left:2px solid transparent}
+    /* 말이 앉는 열은 폭을 정한다. 창이 넓다고 한 줄이 화면 끝까지 가면 눈이 다음 줄 첫 글자를
+       못 찾는다 — 읽는 폭은 창 폭이 아니라 글의 성질이 정한다. 시각과 화자는 제 폭만 쓴다. */
+    .say{display:grid;grid-template-columns:max-content max-content minmax(0,74ch);gap:0 12px;
+         padding:4px 8px;margin:0 -8px;border-radius:5px;border-left:2px solid transparent}
     .say .ts{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--dim);
              font-variant-numeric:tabular-nums}
     .say .who{font-weight:650;font-size:12px;color:var(--tm)}
@@ -177,6 +179,9 @@ enum WebChrome {
            font-variant-numeric:tabular-nums}
     .twhen .mlink{margin-left:0}
     .ttalk{margin-top:24px;max-width:420px}
+    /* 창이 낮으면 머리가 본문을 밀어낸다. 발화 비율 막대는 바로 위 숫자가 이미 말하는 것이라
+       제일 먼저 접는다 — 잘라내는 순서를 정해 두지 않으면 무엇을 잃는지 모르고 잃는다. */
+    @media (max-height:620px){ .ttalk{display:none} .thead{padding-bottom:16px} .figs{margin-top:18px} }
     /* 빈 화면의 버튼 하나. .figs에 넣었더니 flex 아이템이 늘어나 텍스트의 세 배짜리 알약이 됐다 */
     .eact{display:flex;margin-top:24px}
     .eact .chip{flex:none}
@@ -242,7 +247,7 @@ enum WebChrome {
     .sbody .dlab{margin-top:32px}
     .sbody .dlab:first-child{margin-top:0}
     /* 트랜스크립트 본문은 읽는 폭이 다르다 — 발화가 세 열(시각·화자·말)이라 900px에서는 말이
-       한 뼘 폭으로 눌린다. */
+       한 뼘 폭으로 눌린다. 대신 말 열 자체에 폭을 준다(.say). */
     .sbody.wide{max-width:none}
     .hero{display:flex;gap:12px;align-items:flex-start;margin-top:6px}
     .hero .hb b{font-size:19px;font-weight:640;color:var(--tx);display:block;letter-spacing:-.01em}
