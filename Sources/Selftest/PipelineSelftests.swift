@@ -600,7 +600,10 @@ func pipelineSelftests(_ check: (String, Bool) -> Void) {
                                        outPath: "/d/2026-07/x.md") ?? ""
     check("digest: invocation cats inputs into the runner; H1 = file name; promote on success",
           digCmd.hasPrefix("mkdir -p '/d/2026-07' && cat '/s/a.md' '/s/b'\\''s.md' | claude --safe-mode -p 'P' > '/d/2026-07/x.md.partial'")
-          && digCmd.contains("&& { printf '# %s\\n\\n' 'x'; cat '/d/2026-07/x.md.partial'; }")
+          // 러너가 이미 H1을 쓴 경우에는 우리가 안 붙인다. 예전에는 무조건 붙여서 볼트의 모든
+          // 요약·다이제스트에 H1이 둘씩 쌓였다 — 제목이 둘이면 깨진 문서로 읽힌다.
+          && digCmd.contains("&& { head -n 1 '/d/2026-07/x.md.partial' | grep -q '^# '"
+              + " || printf '# %s\\n\\n' 'x'; cat '/d/2026-07/x.md.partial'; }")
           && digCmd.contains("&& mv '/d/2026-07/x.md.partial2' '/d/2026-07/x.md'")
           && dailyDigestInvocation(runner: .claude, prompt: "P", inputs: [], outPath: "/d/x.md") == nil)
     // Tail-scheduler decision — both timing regressions ("not real-time" = timer wait,

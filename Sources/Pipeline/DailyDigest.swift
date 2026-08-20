@@ -129,15 +129,22 @@ func dailyDigestOutputPath(day: String, outDir: String, summaryOutDir: String, t
         .appendingPathComponent(dailyDigestFileName(day: day, template: nameTemplate)).path
 }
 
-/// The `> .partial && promote` tail shared by the summary and digest invocations, now prepending an H1
-/// equal to the FILE name (user rule: the runner's output carries no reliable title of its own). The H1
-/// is composed only AFTER the runner succeeds — a failed run's .partial must keep the runner's own words
-/// for reapFailedPostProcess, not a header line masquerading as the reason. Pure + selftested.
+/// The `> .partial && promote` tail shared by the summary and digest invocations, prepending an H1
+/// equal to the FILE name — but only when the runner did not already write one (user rule: the
+/// runner's output carries no reliable title of its own, but it often DOES carry a better one).
+///
+/// It used to prepend unconditionally, and every summary and digest in the vault ended up with two
+/// stacked H1s: ours (the slug) and the runner's own ("2026-08-20 팀 스탠드업 요약"). Two titles read
+/// as a broken document, and the runner's is the better of the two whenever it exists.
+///
+/// The H1 is composed only AFTER the runner succeeds — a failed run's .partial must keep the runner's
+/// own words for reapFailedPostProcess, not a header line masquerading as the reason. Pure + selftested.
 func titledPromoteTail(runnerCmd: String, outPath: String) -> String {
     let title = URL(fileURLWithPath: outPath).deletingPathExtension().lastPathComponent
     let partial = outPath + ".partial", staged = outPath + ".partial2"
     return "\(runnerCmd) > \(shq(partial))"
-        + " && { printf '# %s\\n\\n' \(shq(title)); cat \(shq(partial)); } > \(shq(staged))"
+        + " && { head -n 1 \(shq(partial)) | grep -q '^# ' || printf '# %s\\n\\n' \(shq(title));"
+        + " cat \(shq(partial)); } > \(shq(staged))"
         + " && mv \(shq(staged)) \(shq(outPath)) && rm -f \(shq(partial))"
 }
 
