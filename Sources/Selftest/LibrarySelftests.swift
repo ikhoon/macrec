@@ -704,6 +704,12 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     // 뷰 계층에 직접 묻는다. 사용자가 두 번 "창이 안 움직인다"고 알려줬고, 두 번 다 이 검사가
     // 없어서 못 잡았다.
     let dragDepth = WebWindow.shared.windowDragDepthForTest()
+    // 창을 열 때는 언제나 목적지를 말한다. 안 그러면 상태 화면을 보다 닫은 뒤 "Library…"를 눌러도
+    // 상태가 떠서, 메뉴 항목의 이름이 거짓말이 된다.
+    check("창 열기: 목적지를 지정해서 열고, 모르는 목적지는 라이브러리로 떨어진다",
+          openSection("status") == "status" && openSection("view") == "view"
+              && openSection("library") == "library" && openSection("nosuch") == "library"
+              && openSection("") == "library")
     check("웹 창: 위쪽 띠를 누르면 창이 끌린다 (드래그 깊이 \(Int(dragDepth))pt)", dragDepth >= 44)
     // 언어 — 번역 빠진 문구는 영어로 새어 나온다. 사람 눈으로는 못 잡는다: 영어 화면에서는 원래
     // 영어고, 한국어 화면에서는 한 줄만 영어라 눈에 안 띈다. 그래서 모든 화면을 각 언어로 그린 뒤

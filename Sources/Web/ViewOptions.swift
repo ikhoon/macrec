@@ -111,6 +111,12 @@ func viewSetEvent(_ url: URL) -> (key: String, id: String)? {
 /// 따로 적었더니 `macrec-live`가 그려지기만 하고 받는 쪽에 없어서 죽은 버튼이 됐던 적이 있다.
 let railSections: Set<String> = ["live", "library", "status", "view"]
 
+/// 창을 열 때 갈 화면. 표에 없는 목적지는 라이브러리다 — 여는 쪽이 언제나 목적지를 말해야
+/// 메뉴 항목의 이름이 거짓말이 되지 않는다.
+func openSection(_ requested: String) -> String {
+    railSections.contains(requested) ? requested : "library"
+}
+
 // MARK: - 페이지가 돌려보내는 이벤트
 
 /// 페이지의 클릭 하나가 앱에서 뜻하는 것. 창은 이걸 만들기만 하고 해석하지 않는다.

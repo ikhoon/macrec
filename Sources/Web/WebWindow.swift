@@ -54,7 +54,7 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
 
     /// 창을 특정 화면으로 연다 — 트레이의 "Status…"가 오는 길.
     func show(section: String) {
-        state.section = railSections.contains(section) ? section : "library"
+        state.section = openSection(section)
         show()
     }
 

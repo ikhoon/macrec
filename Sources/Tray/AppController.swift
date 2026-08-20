@@ -471,7 +471,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
     }
 
-    @objc private func openLibrary() { WebWindow.shared.show() }
+    // 섹션을 지정해서 연다. 안 그러면 상태 화면을 보다 닫은 뒤 "Library…"를 눌러도 상태가 뜬다 —
+    // 메뉴 항목의 이름이 거짓말이 된다.
+    @objc private func openLibrary() { WebWindow.shared.show(section: "library") }
 
     @objc private func openToday() {
         // 상태 화면은 웹 창의 것이다. 예전에는 같은 줄들을 AppKit 창이 한 벌 더 그렸고, 두 화면이
