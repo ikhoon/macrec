@@ -362,6 +362,25 @@ extension WebChrome {
     }
 }
 
+// MARK: - 오디오만 있는 줄
+
+extension WebChrome {
+    /// 소리만 남은 녹음. 전사되지 않았거나(말이 짧아 걸러졌거나) 트랜스크립트가 지워진 것이다.
+    ///
+    /// 예전에는 이 줄을 열면 "파일을 읽지 못했습니다"가 떴다. WAV를 UTF-8로 읽으려다 실패한
+    /// 것인데, 파일은 멀쩡하고 글이 아닐 뿐이다 — 못 읽었다고 말하는 것은 거짓말이었다.
+    static func audioOnlyHTML(title: String?, day: String, time: String?) -> String {
+        let when = [uiDayHeadline(day), time].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return """
+        <div class="dg"><div class="dband thead">
+          <div class="eyebrow">\(t("Recording"))</div>
+          <div class="ttitle">\(esc(title ?? t("(untitled)")))</div>
+          <div class="twhen">\(esc(when))</div>
+        </div><div class="sbody"><p class="none">\(t("Audio only — this one was never transcribed."))</p></div></div>
+        """
+    }
+}
+
 // MARK: - 재생 막대
 
 extension WebChrome {

@@ -764,6 +764,15 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               .contains("macrec-rerun:")
               && webEvent(URL(string: "macrec-rerun:2026-03-02~1")!) == .rerun(rowKey: "2026-03-02~1")
               && webEvent(URL(string: "macrec-rerun:")!) == nil)
+    // 오디오만 있는 줄. WAV를 UTF-8로 읽으려다 실패해서 "파일을 읽지 못했습니다"가 떴다 —
+    // 파일은 멀쩡하고 글이 아닐 뿐이라, 못 읽었다고 말하는 것은 거짓말이었다.
+    let audioDoc = WebChrome.audioOnlyHTML(title: nil, day: "2026-03-01", time: "17:52")
+    check("오디오만 있는 줄: 못 읽었다고 하지 않고 소리만 있다고 말한다",
+          audioDoc.contains(t("Audio only — this one was never transcribed."))
+              && !audioDoc.contains(t("Could not read the file."))
+              && audioDoc.contains("17:52") && audioDoc.contains(t("(untitled)"))
+              // 그 줄에는 내보낼 문서가 없다 — 버튼도 없다.
+              && !libraryExportEnabled(.audio))
     check("웹 창: 위쪽 띠를 누르면 창이 끌린다 (드래그 깊이 \(Int(dragDepth))pt)", dragDepth >= 44)
     // 언어 — 번역 빠진 문구는 영어로 새어 나온다. 사람 눈으로는 못 잡는다: 영어 화면에서는 원래
     // 영어고, 한국어 화면에서는 한 줄만 영어라 눈에 안 띈다. 그래서 모든 화면을 각 언어로 그린 뒤

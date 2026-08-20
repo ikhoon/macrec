@@ -471,6 +471,10 @@ extension WebWindow {
     private func documentHTML(for e: LibraryEntry, tab: String, stampElapsed: Bool, showSilence: Bool,
                               digestView: String) -> String
     {
+        // 오디오만 있는 줄에는 읽을 문서가 없다. WAV를 UTF-8로 읽으려다 실패해서 "파일을 읽지
+        // 못했습니다"가 떴는데, 파일은 멀쩡하고 글이 아닐 뿐이다 — 못 읽었다고 말하는 것은 거짓말이다.
+        // 그 줄이 가진 것은 소리이고, 재생 막대가 이미 아래 붙는다.
+        if e.kind == .audio { return WebChrome.audioOnlyHTML(title: e.title, day: e.day, time: e.time) }
         let url = shownDocURL(for: e, tab: tab)
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             return "<div class=\"blank\">\(t("Could not read the file."))</div>"

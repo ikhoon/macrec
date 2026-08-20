@@ -110,6 +110,10 @@ let uiText: [String: [String: String]] = [
     "People": ["ko": "참석", "ja": "参加"],
     "Meetings": ["ko": "회의", "ja": "会議"],
     "Recorded": ["ko": "녹음", "ja": "録音"],
+    "Recording": ["ko": "녹음", "ja": "録音"],
+    "Audio only — this one was never transcribed.":
+        ["ko": "소리만 있습니다 — 이 녹음은 전사되지 않았습니다.",
+         "ja": "音声だけです — この録音は文字起こしされていません。"],
     "Decisions": ["ko": "결정", "ja": "決定"],
     "To do": ["ko": "할 일", "ja": "タスク"],
     "Speaking": ["ko": "발화", "ja": "発話"],

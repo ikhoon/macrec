@@ -464,6 +464,18 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
                                 // (줄바꿈, 폭, 잘림) 영원히 안 보게 된다 — 셀프테스트는 문자열만 본다.
                                 ("korean", NSSize(width: 1320, height: 860), koreanPage),
                                 ("nomatch", NSSize(width: 1320, height: 860), noMatch),
+                                // 오디오만 있는 줄 — 전에는 "파일을 읽지 못했습니다"가 뜨던 자리.
+                                ("audio", NSSize(width: 1320, height: 860),
+                                 WebChrome.libraryPage(days: days,
+                                                       selectedKey: WebChrome.rowKey(day: days[1].day, index: 0),
+                                                       body: WebChrome.docActions(
+                                                           rowKey: WebChrome.rowKey(day: days[1].day, index: 0),
+                                                           canExport: false, pendingDelete: false)
+                                                           + WebChrome.audioOnlyHTML(title: nil, day: days[1].day,
+                                                                                     time: "17:52")
+                                                           + WebChrome.playerHTML(duration: 1800, at: 0, playing: false),
+                                                       today: "2026-03-02", yesterday: "2026-03-01",
+                                                       capture: ("Recording · mic 40%", "ok"))),
                                 ("timeline", NSSize(width: 1320, height: 900),
                                  WebChrome.libraryPage(days: days,
                                                        selectedKey: WebChrome.rowKey(day: days[0].day, index: 0),
