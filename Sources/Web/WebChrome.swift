@@ -141,6 +141,17 @@ enum WebChrome {
     .dband{padding:44px 34px 30px;background:linear-gradient(180deg,#1B1B22 0%,var(--doc) 100%)}
     .eyebrow{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.16em;color:#9A9AA4;margin-bottom:13px}
     .ddate{font:600 clamp(30px,3.6vw,48px)/1 -apple-system,sans-serif;letter-spacing:-.035em;color:var(--tx)}
+    /* ---- 회의 하나의 머리 ---- */
+    .thead{padding-bottom:24px}
+    /* 머리와 첫 발화 사이. 다이제스트는 밴드 아래 섹션 라벨이 받아주지만 악보는 바로 말이
+       시작되므로, 같은 34px을 쓰면 첫 줄이 화면에서 떨어져 나온다. */
+    .thead + .sbody{padding-top:22px}
+    .ttitle{font:640 clamp(22px,2.3vw,31px)/1.15 -apple-system,sans-serif;letter-spacing:-.025em;
+            color:var(--tx);text-wrap:balance;max-width:24ch}
+    .twhen{display:flex;align-items:center;gap:14px;margin-top:9px;font-size:12.5px;color:var(--tm);
+           font-variant-numeric:tabular-nums}
+    .twhen .mlink{margin-left:0}
+    .ttalk{margin-top:24px;max-width:420px}
     .figs{display:flex;gap:40px;margin-top:26px;flex-wrap:wrap}
     .fig .n{font:600 28px/1 -apple-system,sans-serif;color:var(--tx);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
     .fig .n s{text-decoration:none;font-size:13px;font-weight:500;color:var(--tm);margin-left:3px}
@@ -196,6 +207,9 @@ enum WebChrome {
        붙어 있으면 그 설명이 다음 그룹의 것으로 읽힌다. */
     .sbody .dlab{margin-top:32px}
     .sbody .dlab:first-child{margin-top:0}
+    /* 트랜스크립트 본문은 읽는 폭이 다르다 — 발화가 세 열(시각·화자·말)이라 900px에서는 말이
+       한 뼘 폭으로 눌린다. */
+    .sbody.wide{max-width:none}
     .hero{display:flex;gap:12px;align-items:flex-start;margin-top:6px}
     .hero .hb b{font-size:19px;font-weight:640;color:var(--tx);display:block;letter-spacing:-.01em}
     .hrow{display:flex;gap:12px;align-items:flex-start;padding:9px 0}

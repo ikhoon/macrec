@@ -282,6 +282,115 @@ extension WebChrome {
     }
 }
 
+// MARK: - 트랜스크립트의 머리
+
+/// 트랜스크립트 머리에 파이프라인이 써 둔 사실들.
+///
+/// 라벨은 저장할 때 쓴 그 표(`TranscriptL10n`)에서 가져온다 — 화면이 문구를 따로 적으면 파일의
+/// 언어를 바꾸는 순간 머리말이 조용히 빈다. 옛 파일은 지금 설정과 다른 언어일 수 있으므로 세 언어를
+/// 다 본다. 아무것도 못 읽으면 빈 값이고, 그때 화면은 그 칸을 그리지 않는다 — 없는 값에 "0분"을
+/// 적으면 잰 적이 없다는 사실이 0이라는 측정으로 바뀐다.
+struct TranscriptHead: Equatable {
+    var range = ""       // "10:30–11:00"
+    var minutes = 0
+    var micSeconds = 0.0
+    var sysSeconds = 0.0
+    var attendees = 0
+    var link = ""
+}
+
+func parseTranscriptHead(_ text: String) -> TranscriptHead {
+    let l10ns = ["ko", "ja", "en"].map { TranscriptL10n.forLanguage($0) }
+    var h = TranscriptHead()
+    for raw in text.components(separatedBy: .newlines).prefix(20) {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        guard line.hasPrefix("- "), let colon = line.firstIndex(of: ":") else { continue }
+        let label = String(line[line.index(line.startIndex, offsetBy: 2) ..< colon])
+        let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+        if l10ns.contains(where: { $0.time == label }) {
+            // "2026-08-20 10:30–11:00 (30 min)" — 범위와 분. 어느 쪽이 없어도 나머지는 살린다.
+            if let r = value.range(of: #"\d{1,2}:\d{2}[–-]\d{1,2}:\d{2}"#, options: .regularExpression) {
+                h.range = String(value[r])
+            }
+            if let r = value.range(of: #"\((\d+)"#, options: .regularExpression) {
+                h.minutes = Int(value[r].dropFirst()) ?? 0
+            }
+        } else if l10ns.contains(where: { $0.speech == label }) {
+            // "mic 182.7s · sys 99.5s · Model: `…`" — 두 숫자만 쓴다. 모델 이름은 화면이 아니라
+            // 파일 본문이 답할 질문이다.
+            let nums = value.matches(of: #/([a-z]+)\s+([0-9.]+)s/#)
+            for m in nums {
+                let v = Double(m.2) ?? 0
+                if m.1 == "mic" { h.micSeconds = v } else if m.1 == "sys" { h.sysSeconds = v }
+            }
+        } else if l10ns.contains(where: { $0.attendees == label }) {
+            h.attendees = value.split(separator: ",").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        } else if l10ns.contains(where: { $0.meetingLink == label }) {
+            h.link = value
+        }
+    }
+    return h
+}
+
+extension WebChrome {
+    /// 트랜스크립트 문서 한 장 = 회의 머리 + 악보. 창과 스냅샷이 이 하나를 부르므로, 눈으로 본
+    /// 화면과 실제로 뜨는 화면이 갈라질 수 없다 — 스냅샷이 창과 다른 조립을 하면 그 스냅샷은
+    /// 아무것도 검증하지 않는다.
+    ///
+    /// 스탬프가 하나도 없으면 빈 문자열. 트랜스크립트 모양이 아닌 파일에 "길이 30분"을 그리면
+    /// 없는 사실을 그리는 것이므로, 부르는 쪽이 원래 마크다운으로 떨어진다.
+    static func transcriptDocHTML(title: String, day: String, text: String, startSeconds: Int,
+                                  elapsed: Bool, showSilence: Bool, seekable: Bool) -> String
+    {
+        let score = scoreHTML(text, startSeconds: startSeconds, elapsed: elapsed,
+                              showSilence: showSilence, seekable: seekable)
+        guard !score.isEmpty else { return "" }
+        let head = parseTranscriptHead(text)
+        let speakers = [("나", Int(head.micSeconds)), ("상대", Int(head.sysSeconds))].filter { $0.1 > 0 }
+        return "<div class=\"dg\">"
+            + transcriptHeadHTML(title: title, day: day, head: head, speakers: speakers)
+            + "<div class=\"sbody wide\">\(score)</div></div>"
+    }
+
+    /// 회의 하나의 머리. 다이제스트가 하루를 여는 방식 그대로 — 눈에 먼저 들어오는 것은 제목이고,
+    /// 그 아래 숫자 몇 개가 "얼마나, 누가" 를 답한다.
+    ///
+    /// 전에는 트랜스크립트를 열면 발화 줄이 허공에 떠 있었다. 어느 회의인지는 왼쪽 목록에만 있어서,
+    /// 문서를 스크롤하면 자기 신원을 잃었다.
+    static func transcriptHeadHTML(title: String, day: String, head: TranscriptHead,
+                                  speakers: [(who: String, seconds: Int)]) -> String
+    {
+        var figs = ""
+        if head.minutes > 0 {
+            figs += fig(spanNumber(head.minutes * 60), spanUnit(head.minutes * 60), "길이")
+        }
+        if head.micSeconds > 0 || head.sysSeconds > 0 {
+            figs += fig(spanNumber(Int(head.micSeconds)), spanUnit(Int(head.micSeconds)), "내 발화")
+            figs += fig(spanNumber(Int(head.sysSeconds)), spanUnit(Int(head.sysSeconds)), "상대 발화")
+        }
+        if head.attendees > 0 { figs += fig("\(head.attendees)", "명", "참석") }
+        let total = max(speakers.reduce(0) { $0 + $1.seconds }, 1)
+        let talk = speakers.map { s -> String in
+            let pct = Int((Double(s.seconds) / Double(total) * 100).rounded())
+            return "<div class=\"tk\"><span class=\"w\">\(esc(s.who))</span>"
+                + "<span class=\"tr\"><i style=\"width:\(pct)%\"></i></span>"
+                + "<span class=\"pc\">\(pct)%</span></div>"
+        }.joined()
+        let when = [dayHeadline(day), head.range].filter { !$0.isEmpty }.joined(separator: " · ")
+        let link = head.link.isEmpty ? ""
+            : "<a class=\"chip mlink\" href=\"\(esc(head.link))\">회의 링크 열기</a>"
+        return """
+        <div class="dband thead">
+          <div class="eyebrow">회의</div>
+          <div class="ttitle">\(esc(title))</div>
+          <div class="twhen">\(esc(when))\(link)</div>
+          \(figs.isEmpty ? "" : "<div class=\"figs\">\(figs)</div>")
+          \(talk.isEmpty ? "" : "<div class=\"ttalk\">\(talk)</div>")
+        </div>
+        """
+    }
+}
+
 // MARK: - 문서 머리 (Export / 삭제)
 
 extension WebChrome {

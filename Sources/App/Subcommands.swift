@@ -137,7 +137,10 @@ enum SnapshotFixture {
 > Auto-transcribed fixture (speakers: Me = microphone, Them = system audio).
 
 - Time: 2026-03-02 14:00–15:00 (60 min)
-- Audio: [recording](library-fixture.wav) · Model: `ggml-fixture.bin`
+- Speech: mic 812.0s · sys 1340.0s · Model: `ggml-fixture.bin`
+- Audio: [recording](library-fixture.wav)
+- Meeting link: https://example.com/meet/kickoff
+- Attendees: alex@example.com, sam@example.com, me@example.com
 - Docs: https://example.com/kickoff-notes
 
 ## Decisions
@@ -379,8 +382,14 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     let days = libraryFixtureDays()
     // 첫날의 두 번째 행(킥오프)을 고른 상태로 — 자리로 지목한다.
     // 두 화면 다 — 목록의 문서는 악보 트랜스크립트, 그리고 다이제스트는 공간안.
-    let body = WebChrome.scoreHTML(SnapshotFixture.md, startSeconds: 14 * 3600,
-                                   elapsed: true, showSilence: true)
+    // 창이 조립하는 그대로 — 머리 + 악보, 그리고 그 위의 행동 줄. 스냅샷이 다른 조립을 하면
+    // 그 PNG는 실제로 뜨는 화면을 검증하지 않는다.
+    let docKey = WebChrome.rowKey(day: days[0].day, index: 1)
+    let body = WebChrome.docActions(rowKey: docKey, canExport: true, pendingDelete: false,
+                                    tabs: docTabs, currentTab: "transcript")
+        + WebChrome.transcriptDocHTML(title: "project kickoff", day: "2026-03-02",
+                                      text: SnapshotFixture.md, startSeconds: 14 * 3600,
+                                      elapsed: true, showSilence: true, seekable: true)
     let sidecar = """
     {"date":"2026-03-02",
      "decisions":[{"text":"증분 1을 먼저 배포하고, 다듬기는 그다음으로 미룬다.","meeting":"프로젝트 킥오프"},

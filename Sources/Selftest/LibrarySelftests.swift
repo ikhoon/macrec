@@ -637,6 +637,39 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               // 그 회의가 사라지면 선택을 놓는다 — 목록에 없는 문서가 오른쪽에 남으면 안 된다.
               && rebindSelection(days: [LibraryDay(day: rbDay, entries: [rbOld[0].entries[0]])],
                                  key: rbKey, anchor: rbAnchor, userMoved: false).key == nil)
+    // 회의 머리 — 파이프라인이 쓴 줄을 그대로 읽는다. 라벨은 저장할 때 쓴 표(TranscriptL10n)에서
+    // 오므로, 파일 언어가 바뀌어도 머리말이 조용히 비지 않는다. 실제 볼트 파일의 모양 그대로다.
+    let headEN = parseTranscriptHead("""
+    # 2026-08-20 10:30–11:00 — team sync
+
+    - Time: 2026-08-20 10:30–11:00 (30 min)
+    - Speech: mic 182.7s · sys 99.5s · Model: `ggml-large-v3-turbo.bin`
+    - Meeting link: https://example.com/meet/abc
+    - Attendees: a@example.com, b@example.com, c@example.com
+    - Tags: #transcript #auto
+
+    ## Transcript
+    """)
+    let headKO = parseTranscriptHead("- 시각: 2026-08-20 09:00–09:45 (45 min)\n- 발화: mic 10.0s · sys 5.0s")
+    check("트랜스크립트 머리: 세 언어의 라벨을 읽고, 없는 줄은 0으로 남는다",
+          headEN.range == "10:30–11:00" && headEN.minutes == 30
+              && headEN.micSeconds == 182.7 && headEN.sysSeconds == 99.5
+              && headEN.attendees == 3 && headEN.link == "https://example.com/meet/abc"
+              && headKO.range == "09:00–09:45" && headKO.minutes == 45 && headKO.micSeconds == 10
+              // 머리가 없는 파일은 빈 값이지 0이라는 측정이 아니다 — 화면이 그 칸을 안 그린다.
+              && parseTranscriptHead("# 제목\n\n[10:00:00] Me: 안녕") == TranscriptHead())
+    // 문서 한 장을 만드는 것은 창과 스냅샷이 같은 함수다. 스탬프가 없으면 빈 문자열을 돌려주고,
+    // 그때 부르는 쪽이 원래 마크다운으로 떨어진다 — 회의 아닌 파일에 "길이 30분"을 그리지 않는다.
+    let docWithStamps = WebChrome.transcriptDocHTML(title: "킥오프", day: "2026-03-02",
+                                                    text: SnapshotFixture.md, startSeconds: 14 * 3600,
+                                                    elapsed: true, showSilence: true, seekable: true)
+    check("트랜스크립트 문서: 머리+악보가 한 함수에서 나오고, 스탬프가 없으면 빈 문자열",
+          docWithStamps.contains("킥오프") && docWithStamps.contains("dband thead")
+              && docWithStamps.contains("class=\"score\"")
+              && docWithStamps.contains("길이")
+              && WebChrome.transcriptDocHTML(title: "x", day: "2026-03-02", text: "# 스탬프 없음",
+                                             startSeconds: 0, elapsed: true, showSilence: true,
+                                             seekable: false).isEmpty)
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"
