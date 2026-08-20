@@ -51,9 +51,6 @@ func parseDigestSidecar(_ json: String) -> DigestModel? {
 
 // MARK: 값 → 사람이 읽는 것
 
-/// 3h 12m / 17m / 40s. 말이 문법을 타므로 표가 아니라 함수다(UIText.swift).
-func humanSpan(_ seconds: Int) -> String { uiSpan(seconds) }
-
 /// 회의 시작 기준 경과: +1:12, 1시간을 넘으면 +1:02:30.
 func elapsedStamp(_ seconds: Int) -> String {
     let s = max(0, seconds)
@@ -183,10 +180,10 @@ extension WebChrome {
         return """
         <div class="dband">
           <div class="eyebrow">\(t("Digest"))</div>
-          <div class="ddate">\(esc(dayHeadline(m.date)))</div>
+          <div class="ddate">\(esc(uiDayHeadline(m.date)))</div>
           <div class="figs">
             \(fig("\(m.meetings.count)", t("items"), t("Meetings")))
-            \(fig(spanNumber(m.recordedSeconds), spanUnit(m.recordedSeconds), t("Recorded")))
+            \(fig(spanNumber(m.recordedSeconds), uiSpanUnit(m.recordedSeconds), t("Recorded")))
             \(fig("\(m.decisions.count)", "", t("Decisions")))
             \(fig("\(done)", "/\(m.tasks.count)", t("To do")))
           </div>
@@ -219,7 +216,7 @@ extension WebChrome {
             // 아무것도 안 쓴 것만 못하다 — 그 경우 툴팁이 받는다.
             let label = p.width >= 12 ? "<b>\(esc(mt.title))</b>" : ""
             return "<i class=\"b\(p.long ? " long" : "")\" style=\"left:\(fmt(p.left))%;width:\(fmt(p.width))%\" "
-                + "title=\"\(esc(mt.title)) · \(humanSpan(mt.seconds))\">\(label)</i>"
+                + "title=\"\(esc(mt.title)) · \(uiSpan(mt.seconds))\">\(label)</i>"
         }.joined()
         var ticks = ""
         var h = (lo / 3600) * 3600
@@ -243,7 +240,7 @@ extension WebChrome {
             return "<div class=\"ev\(mine.isEmpty ? " q" : "")\"><div class=\"evh\">"
                 + "<span class=\"t\">\(esc(clockHM(mt.startSeconds)))</span>"
                 + "<span class=\"n\">\(esc(mt.title.isEmpty ? t("(untitled)") : mt.title))</span>"
-                + "<span class=\"d\">\(esc(humanSpan(mt.seconds)))</span></div>\(items)</div>"
+                + "<span class=\"d\">\(esc(uiSpan(mt.seconds)))</span></div>\(items)</div>"
         }.joined()
         return """
         <details class="flow" open>
@@ -267,11 +264,6 @@ extension WebChrome {
         return "\(max(mm, 1))"
     }
 
-    static func spanUnit(_ seconds: Int) -> String {
-        guard seconds > 0 else { return "" }
-        return uiSpanUnit(seconds)
-    }
-
     private static func fig(_ v: String, _ unit: String, _ k: String) -> String {
         "<div class=\"fig\"><div class=\"n\">\(esc(v))\(unit.isEmpty ? "" : "<s>\(esc(unit))</s>")</div>"
             + "<div class=\"k\">\(esc(k))</div></div>"
@@ -280,9 +272,6 @@ extension WebChrome {
     private static func fmt(_ d: Double) -> String { String(format: "%.2f", d) }
 
     /// "2026-03-02" → "3월 2일". 오늘/어제는 부르는 이름이 있으므로 이름으로.
-    static func dayHeadline(_ day: String, today: String = "", yesterday: String = "") -> String {
-        uiDayHeadline(day, today: today, yesterday: yesterday)
-    }
 
     /// 악보. 왼쪽 고정폭 열은 시간만의 자리, 말은 읽기 폭에서 멈춘다. 침묵은 빈 줄과 그 길이로.
     static func scoreHTML(_ text: String, startSeconds: Int, elapsed: Bool, showSilence: Bool,
@@ -294,7 +283,7 @@ extension WebChrome {
         var out = "<div class=\"score\">"
         for (i, l) in lines.enumerated() {
             if let g = gaps[i] {
-                out += "<div class=\"gap\"><span class=\"t\">\(esc(humanSpan(g)))</span><span class=\"d\"></span></div>"
+                out += "<div class=\"gap\"><span class=\"t\">\(esc(uiSpan(g)))</span><span class=\"d\"></span></div>"
             }
             let stamp = elapsed ? elapsedStamp(l.at) : libraryClock(Double(l.clock))
             // 스탬프는 링크다. 오디오가 없으면 링크가 아니라 글자로 — 눌러도 아무 일 없는 것을
@@ -490,11 +479,11 @@ extension WebChrome {
     {
         var figs = ""
         if head.minutes > 0 {
-            figs += fig(spanNumber(head.minutes * 60), spanUnit(head.minutes * 60), t("Length"))
+            figs += fig(spanNumber(head.minutes * 60), uiSpanUnit(head.minutes * 60), t("Length"))
         }
         if head.micSeconds > 0 || head.sysSeconds > 0 {
-            figs += fig(spanNumber(Int(head.micSeconds)), spanUnit(Int(head.micSeconds)), t("My speech"))
-            figs += fig(spanNumber(Int(head.sysSeconds)), spanUnit(Int(head.sysSeconds)), t("Their speech"))
+            figs += fig(spanNumber(Int(head.micSeconds)), uiSpanUnit(Int(head.micSeconds)), t("My speech"))
+            figs += fig(spanNumber(Int(head.sysSeconds)), uiSpanUnit(Int(head.sysSeconds)), t("Their speech"))
         }
         if head.attendees > 0 { figs += fig("\(head.attendees)", t("people"), t("People")) }
         let total = max(speakers.reduce(0) { $0 + $1.seconds }, 1)
@@ -504,7 +493,7 @@ extension WebChrome {
                 + "<span class=\"tr\"><i style=\"width:\(pct)%\"></i></span>"
                 + "<span class=\"pc\">\(pct)%</span></div>"
         }.joined()
-        let when = [dayHeadline(day), head.range].filter { !$0.isEmpty }.joined(separator: " · ")
+        let when = [uiDayHeadline(day), head.range].filter { !$0.isEmpty }.joined(separator: " · ")
         let link = head.link.isEmpty ? ""
             : "<a class=\"chip mlink\" href=\"\(esc(head.link))\">\(t("Open meeting link"))</a>"
         return """
@@ -705,7 +694,7 @@ extension WebChrome {
         }.joined()
         return """
         <div class="month">
-          <div class="mhead"><b class="mtitle">\(esc(monthTitle(month)))</b>
+          <div class="mhead"><b class="mtitle">\(esc(uiMonthTitle(month)))</b>
             <a class="mnav" href="macrec-month:\(esc(monthShift(month, by: -1, calendar: cal)))"
                title="\(t("Previous month"))" aria-label="\(t("Previous month"))">‹</a>
             <a class="mnav" href="macrec-month:\(esc(monthShift(month, by: 1, calendar: cal)))"
@@ -718,5 +707,4 @@ extension WebChrome {
     }
 
     /// "2026-03" → "2026년 3월".
-    static func monthTitle(_ month: String) -> String { uiMonthTitle(month) }
 }

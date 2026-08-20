@@ -390,6 +390,20 @@ extension WebWindow {
         docTabState(hasSummary: e.summaryURL != nil, chosen: state.docTab, preferred: opt("webDocOpen"))
     }
 
+    /// 오디오 길이. 시작점을 조이는 데 쓴다(transcriptAudioStartSeconds) — 재생 막대가 어차피
+    /// 여는 그 플레이어다.
+    private func audioDuration(of e: LibraryEntry) -> Double? {
+        e.audioURL.flatMap { loadPlayer($0) }?.duration
+    }
+
+    /// 이 트랜스크립트의 시각 기준점. 화면(스탬프·seek)과 내보내기(자막 타임코드)가 이 하나를 본다.
+    private func transcriptAnchor(for e: LibraryEntry, text: String) -> Int? {
+        let clocks = scoreLines(text, startSeconds: 0).map(\.clock)
+        guard let first = clocks.first, let last = clocks.last else { return nil }
+        return transcriptAudioStartSeconds(firstStamp: first, lastStamp: last,
+                                           audioDuration: audioDuration(of: e))
+    }
+
     /// 지금 본문으로 그려지는 파일. 체크박스를 뒤집을 때와 그릴 때가 이 하나를 본다 — 갈라지면
     /// 요약을 보면서 누른 체크박스가 트랜스크립트를 고친다.
     private func shownDocURL(for e: LibraryEntry, tab: String) -> URL {
@@ -415,11 +429,8 @@ extension WebWindow {
         // 요약은 마크다운 그대로. 스탬프 채점(scoreHTML)은 트랜스크립트의 모양이지 요약의 모양이
         // 아니다.
         if url != e.url { return WebDetail.renderBody(text, baseURL: url) }
-        // 오디오 길이는 시작점을 조이는 데 쓴다(transcriptAudioStartSeconds). 재생 막대가 어차피
-        // 여는 그 플레이어다.
-        let duration = e.audioURL.flatMap { loadPlayer($0) }?.duration
         let doc = WebChrome.transcriptDocHTML(title: e.title ?? t("(untitled)"), day: e.day, text: text,
-                                              audioDuration: duration,
+                                              audioDuration: audioDuration(of: e),
                                               elapsed: stampElapsed, showSilence: showSilence,
                                               seekable: e.audioURL != nil)
         // 스탬프가 없으면 악보가 아니라 그냥 문서다 — 원래 마크다운 그대로 그린다.
@@ -597,7 +608,9 @@ extension WebWindow {
             // TranscriptExportFormat 하나뿐이므로 새 형식이 생기면 여기 자동으로 따라온다.
             let fmt = TranscriptExportFormat.allCases.first { $0.ext == url.pathExtension.lowercased() }
                 ?? .markdown
-            let start = e.time.flatMap(transcriptStartSeconds)
+            // 화면과 같은 기준점을 쓴다. 자막 파일의 타임코드가 화면의 스탬프와 다르면 둘 중
+            // 하나는 거짓말이고, 어느 쪽인지 사용자는 알 길이 없다.
+            let start = self.transcriptAnchor(for: e, text: text)
             // 자막은 시작 시각이 있어야 만들 수 있다. 못 만들 형식이면 그 이유를 말하고 멈춘다 —
             // 조용히 빈 파일을 쓰는 것이 제일 나쁘다.
             if let issue = transcriptExportIssue(text, format: fmt) {

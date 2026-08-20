@@ -463,7 +463,7 @@ extension WebChrome {
         guard !days.isEmpty else { return listEmptyHTML(empty) }
         var out = "<div class=\"rows\">"
         for day in days {
-            out += "<div class=\"day\">" + esc(dayHeadline(day.day, today: today, yesterday: yesterday)) + "</div>"
+            out += "<div class=\"day\">" + esc(uiDayHeadline(day.day, today: today, yesterday: yesterday)) + "</div>"
             for (i, e) in day.entries.enumerated() {
                 let key = rowKey(day: day.day, index: i)
                 let on = selectedKey == key ? " on" : ""
