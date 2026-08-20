@@ -31,6 +31,10 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
         // 다른 회의를 열면 문서 선택은 기본으로 돌아간다. 앞 회의에서 트랜스크립트를 봤다는
         // 이유로 요약만 있는 다음 회의가 빈 화면으로 열리면 안 된다.
         if key != s.selectedKey { n.docTab = nil }
+        // 월 모드에서는 그리드가 문서 자리를 통째로 쓴다. 거기 머물면 고른 문서가 그려질 곳이
+        // 없어서, 달력의 칩이 눌러도 아무 일 없는 링크가 된다 — 실제로 그랬다. 달력은 "그날 뭐가
+        // 있었나"를 보는 곳이고, 하나를 고른 순간부터는 읽는 일이다.
+        n.monthMode = false
     case .go(let section):
         n.section = section
     case .view(let month):
@@ -45,6 +49,10 @@ func applyWebEvent(_ e: WebEvent, to s: WebLibraryState) -> (state: WebLibrarySt
         // 검색이 바뀌면 고른 줄이 결과에서 사라질 수 있다. 사라진 줄을 고른 채로 두면 오른쪽에
         // 목록에 없는 문서가 남는다 — 필터와 같은 이유다.
         if q != s.query { n.selectedKey = nil }
+        // 달력은 검색어로 좁히지 않는다(그러면 빈 달처럼 읽힌다). 그래서 월 모드에 머물면 검색창이
+        // 눌러도 아무 일 없는 컨트롤이 된다 — 찾는다는 것은 결과를 보겠다는 뜻이고, 결과가 사는
+        // 곳은 목록이다. 지우는 것은 모드를 안 건드린다.
+        if !q.isEmpty { n.monthMode = false }
     case .month(let m):
         n.month = m
         n.monthMode = true

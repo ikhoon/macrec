@@ -217,6 +217,15 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         decisionHandler(.cancel)
     }
 
+    /// 페이지를 다 실은 뒤. 고른 줄이 화면 밖에 있으면 사용자는 자기가 뭘 고른지 못 본다 —
+    /// 달력에서 고르거나 알림으로 열면 그 줄이 목록 한참 아래일 수 있다.
+    func webView(_: WKWebView, didFinish _: WKNavigation!) {
+        web?.evaluateJavaScript("""
+        (function(){ var r=document.querySelector('.row.on');
+          if(r) r.scrollIntoView({block:'nearest'}); })()
+        """, completionHandler: nil)
+    }
+
     func windowWillClose(_: Notification) {}
 }
 

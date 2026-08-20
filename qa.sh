@@ -407,7 +407,7 @@ s10quit() {
 # 예전에는 AppKit LibraryWindow를 렌더하는 library-snapshot이었다. 그 창을 지웠으므로 같은 자리를
 # 웹 창이 받는다 — 검사를 줄이지 않고 옮긴 것이다.
 s11() {
-  print -r -- "s11: web-window가 여덟 화면을 모두 그린다 (설치된 바이너리, 진짜 GUI)"
+  print -r -- "s11: web-window가 아홉 화면을 모두 그린다 (설치된 바이너리, 진짜 GUI)"
   local bin="/Applications/macrec.app/Contents/MacOS/macrec"
   [[ -x "$bin" ]] || bin="./macrec-stage.app/Contents/MacOS/macrec"
   if [[ ! -x "$bin" ]]; then skip "s11: macrec 바이너리 없음 (install.sh)"; return; fi

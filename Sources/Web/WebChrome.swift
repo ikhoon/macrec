@@ -203,15 +203,18 @@ enum WebChrome {
     .chip.danger{background:var(--bad);border-color:var(--bad);color:#17171A;font-weight:600}
 
     /* ---- 월 그리드: 주 구분선만, 세로선 없음 ---- */
-    .month{padding:34px 30px 40px}
+    /* 달력은 남는 높이를 채운다. 고정 높이로 두면 창이 클수록 아래가 통째로 비고, 그 여백이
+       "이 달에 아무것도 없다"처럼 읽힌다. 높이는 부모(.doc)를 flex 열로 만들어 나눠 받는다 —
+       min-height:100%로 잡으면 자기 패딩만큼 넘쳐서 쓸데없는 스크롤바가 생긴다. */
+    .month{padding:34px 30px 40px;display:flex;flex-direction:column;flex:1;min-height:0}
     .mhead{display:flex;align-items:center;gap:10px;margin-bottom:18px}
     .mtitle{font-size:20px;font-weight:640;color:var(--tx);letter-spacing:-.02em;margin-right:auto}
     .mnav{color:var(--dim);font-size:17px;padding:0 6px;cursor:default}
     .mnav:hover{color:var(--tx)}
     .wdays{display:grid;grid-template-columns:repeat(7,1fr);padding-bottom:7px}
     .wdays b{font:600 10.5px/1 -apple-system,sans-serif;letter-spacing:.1em;color:#8E8E99;text-align:center}
-    .grid{display:flex;flex-direction:column}
-    .wk{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid #232327;min-height:78px}
+    .grid{display:flex;flex-direction:column;flex:1}
+    .wk{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid #232327;min-height:78px;flex:1}
     .cell{padding:6px 5px 8px;min-width:0;overflow:hidden}
     .dn{display:block;font:11.5px ui-monospace,Menlo,monospace;color:var(--dim);
         font-variant-numeric:tabular-nums;margin-bottom:4px}
@@ -506,7 +509,8 @@ extension WebChrome {
         if section == "library", let grid = monthGrid {
             return "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\">"
                 + "<meta name=\"color-scheme\" content=\"dark\">"
-                + "<style>\(sheet)\nbody{grid-template-columns:60px 1fr}</style>\n"
+                + "<style>\(sheet)\nbody{grid-template-columns:60px 1fr}"
+                + "\n.doc{display:flex;flex-direction:column}</style>\n"
                 + rail(section: "library", capture: capture)
                 + "<main class=\"doc\">\(listHeader(monthMode: true, digestOnly: digestOnly, query: query))\(grid)</main>"
         }

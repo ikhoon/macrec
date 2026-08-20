@@ -770,6 +770,18 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   && en.contains("Library") && en.contains("Digests") && en.contains("Today · Mar 2")
                   && !en.contains("라이브러리"))
     }
+    // 달력의 칩. 월 모드에서는 그리드가 문서 자리를 통째로 쓰므로, 거기 머문 채 줄을 고르면
+    // 고른 문서가 그려질 곳이 없다 — 칩이 눌러도 아무 일 없는 링크가 됐다.
+    let inMonth = applyWebEvent(.view(month: true), to: WebLibraryState()).state
+    let afterChip = applyWebEvent(.open(rowKey: "2026-03-02~1"), to: inMonth).state
+    check("달력: 칩을 누르면 월 모드에서 나와 그 문서가 그려진다",
+          inMonth.monthMode && !afterChip.monthMode && afterChip.selectedKey == "2026-03-02~1"
+              // "+N"도 같은 이유로 목록으로 내려간다 — 그리드에 다 못 넣은 것을 볼 곳이 목록이다.
+              && !applyWebEvent(.day("2026-03-02"), to: inMonth).state.monthMode
+              // 검색도 마찬가지. 달력은 검색어로 안 좁히므로 월 모드에 머물면 검색창이 죽는다.
+              && !applyWebEvent(.find(query: "kickoff"), to: inMonth).state.monthMode
+              // 지우는 것은 모드를 안 건드린다 — 달력을 보다가 ×를 눌렀는데 목록으로 튀면 안 된다.
+              && applyWebEvent(.find(query: ""), to: inMonth).state.monthMode)
     check("library: player clock formatting",
           libraryClock(0) == "0:00" && libraryClock(61) == "1:01" && libraryClock(3599) == "59:59"
               && libraryClock(3600) == "1:00:00" && libraryClock(-1) == "--:--"
