@@ -568,8 +568,7 @@ func renderRealLibrary(to dir: URL) -> Never {
             days: days, selectedKey: k,
             body: WebChrome.docActions(rowKey: k, canExport: true, pendingDelete: false,
                                        tabs: docTabs, currentTab: "summary")
-                + WebDetail.renderBody(strippedSlugHeading(text, stem: sum.deletingPathExtension()
-                        .lastPathComponent), baseURL: sum),
+                + WebChrome.summaryDocHTML(text, url: sum),
             today: today, yesterday: "", capture: ("Recording", "ok"))
     }
     let month = WebChrome.libraryPage(days: days, selectedKey: nil, body: nil, today: today,

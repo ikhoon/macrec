@@ -326,6 +326,17 @@ extension WebChrome {
     /// 아직 아무것도 없을 때는 지금 앱이 무엇을 하고 있는지를 말한다. 그 답은 상태 줄이 이미
     /// 갖고 있으므로(`todayHealth`) 새로 지어내지 않는다 — 문제가 있으면 그 줄과 버튼을 그대로
     /// 보여주고, 없으면 기다리면 된다고 말한다. 걸러서 비었을 때는 빠져나갈 길을 준다.
+    /// 요약 문서 한 장.
+    ///
+    /// 마크다운 그대로 그리되 읽기 폭으로 묶는다. 파일 이름을 옮겨 적은 첫 H1은 걷어낸다 — 제목이
+    /// 아니라 파일 이름이고, 러너가 쓴 진짜 제목이 바로 아래 있다. 창과 `--real` 스냅샷이 같은
+    /// 함수를 지난다: 스냅샷이 다른 조립을 하면 그 PNG는 실제로 뜨는 화면을 검증하지 않는다.
+    static func summaryDocHTML(_ text: String, url: URL) -> String {
+        let stem = url.deletingPathExtension().lastPathComponent
+        return "<div class=\"mdoc\">"
+            + WebDetail.renderBody(strippedSlugHeading(text, stem: stem), baseURL: url) + "</div>"
+    }
+
     static func docEmptyHTML(_ reason: LibraryEmpty, rows: [HealthRow] = []) -> String {
         switch reason {
         case .notEmpty:

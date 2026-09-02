@@ -508,10 +508,7 @@ extension WebWindow {
         // 요약은 마크다운 그대로. 스탬프 채점(scoreHTML)은 트랜스크립트의 모양이지 요약의 모양이
         // 아니다. 파일 이름을 옮겨 적은 첫 H1은 걷어낸다 — 제목이 아니라 파일 이름이고, 러너가
         // 쓴 진짜 제목이 바로 아래 있다.
-        if url != e.url {
-            let stem = url.deletingPathExtension().lastPathComponent
-            return WebDetail.renderBody(strippedSlugHeading(text, stem: stem), baseURL: url)
-        }
+        if url != e.url { return WebChrome.summaryDocHTML(text, url: url) }
         let doc = WebChrome.transcriptDocHTML(title: e.title ?? t("(untitled)"), day: e.day, text: text,
                                               audioDuration: audioDuration(of: e),
                                               elapsed: stampElapsed, showSilence: showSilence,
