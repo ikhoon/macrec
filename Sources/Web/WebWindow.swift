@@ -333,9 +333,12 @@ extension WebWindow {
         // 저장되면 다른 줄을 가리키는데, 이 앱은 한 시간마다 회의가 하나씩 떨어진다.
         let bound = rebindSelection(days: days, key: state.selectedKey, anchor: builtAnchor,
                                     userMoved: state.selectedKey != builtKey)
-        state.selectedKey = bound.key
-        builtKey = bound.key
-        builtAnchor = bound.anchor
+        // 고를 것이 있는데 오른쪽을 비워 두지 않는다. 앵커도 새 줄에서 다시 뜬다 — 안 그러면 다음
+        // 그리기가 "사용자가 방금 옮겼다"로 읽고 되짚기를 건너뛴다.
+        let shown = libraryShownKey(days: days, selectedKey: bound.key, monthMode: state.monthMode)
+        state.selectedKey = shown
+        builtKey = shown
+        builtAnchor = shown == bound.key ? bound.anchor : libraryAnchor(key: shown, in: days)
         if !q.isEmpty {
             // 스니펫은 본문에만 걸린 행에 붙인다 — 제목이 맞은 행은 이유가 이미 보인다.
             // 요약에서 걸렸으면 요약에서 뽑는다. 트랜스크립트만 뒤지면 "왜 걸렸는지"를 못 보여준다.

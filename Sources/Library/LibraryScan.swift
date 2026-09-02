@@ -35,12 +35,25 @@ func libraryClock(_ seconds: Double) -> String {
 /// 설정을 실제 경로로 풀어 라이브러리를 한 번 훑는다. 창이 이 결정을 갖고 있으면 창마다 다른
 /// 라이브러리를 보게 되므로, 스캔의 신원은 창이 아니라 이 함수다.
 func scanRealLibrary() -> [LibraryDay] {
+    // 네 뿌리는 사용자가 실제로 저장한 값에서 읽는다 — 스냅샷 하위 명령이 쓰는 일회용 저장소가
+    // 아니라. 거기서 읽으면 summaryOut/dailyDigestOut이 빈 값이라 요약과 다이제스트가 전사 폴더로
+    // 접히고, 실제 라이브러리를 그린다는 화면에 208개의 요약과 50개의 다이제스트가 통째로
+    // 사라진다 — 이 창에서 가장 공들인 다이제스트 화면이 실제 파일로는 한 번도 안 그려진 이유다.
+    // 쓰기는 그대로 일회용 저장소가 받는다: 하네스는 여전히 앱을 바꿀 수 없다.
+    let real = UserDefaults(suiteName: Pref.suiteName)
+    func saved(_ key: String) -> String { real?.string(forKey: key) ?? "" }
+    func str(_ key: String, _ env: String, _ fallback: String) -> String {
+        let v = saved(key)
+        if !v.isEmpty { return v }
+        let e = ProcessInfo.processInfo.environment[env] ?? ""
+        return e.isEmpty ? fallback : e
+    }
     let roots = libraryRoots(
-        transcripts: Pref.str(Pref.txtDir, "MR_TRANSCRIPTS_DIR",
-                              NSHomeDirectory() + "/Documents/macrec/transcripts"),
-        summaryOut: Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT"),
-        dailyOut: Pref.explicit(Pref.dailyDigestOut, "MR_DAILY_DIGEST_OUT"),
-        audioDir: Pref.str(Pref.audioDir, "MR_AUDIO_DIR", ""))
+        transcripts: str(Pref.txtDir, "MR_TRANSCRIPTS_DIR",
+                         NSHomeDirectory() + "/Documents/macrec/transcripts"),
+        summaryOut: str(Pref.summaryOut, "MR_SUMMARY_OUT", ""),
+        dailyOut: str(Pref.dailyDigestOut, "MR_DAILY_DIGEST_OUT", ""),
+        audioDir: str(Pref.audioDir, "MR_AUDIO_DIR", ""))
     // limitDays 3650, not the scan's 90 default: the calendar can page YEARS back, and a month
     // that has recordings must never render as empty just because it fell off a silent cap.
     return scanLibrary(transcriptsDir: URL(fileURLWithPath: roots.transcripts),

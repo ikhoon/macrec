@@ -40,7 +40,8 @@ func parseDigestSidecar(_ json: String) -> DigestModel? {
     m.recordedSeconds = f["recordedSeconds"] as? Int ?? 0
     m.meetings = ((f["meetings"] as? [[String: Any]]) ?? []).compactMap {
         guard let s = $0["startSeconds"] as? Int, let d = $0["seconds"] as? Int else { return nil }
-        return .init(title: $0["title"] as? String ?? "", startSeconds: s, seconds: d)
+        // 이미 쓰여 있는 사이드카에는 파일 이름이 들어 있다 — 읽을 때도 사람이 읽는 이름으로 편다.
+        return .init(title: digestMeetingTitle($0["title"] as? String ?? ""), startSeconds: s, seconds: d)
     }
     m.speech = ((f["speech"] as? [[String: Any]]) ?? []).compactMap {
         guard let w = $0["speaker"] as? String, let s = $0["seconds"] as? Int else { return nil }
@@ -212,9 +213,11 @@ extension WebChrome {
         func x(_ sec: Int) -> Double { Double(sec - lo) / span * 100 }
         let place = dayStripPlacement(meetings)
         let bars = zip(meetings, place).map { mt, p -> String in
-            // 이름은 막대가 충분히 넓을 때만 안에 넣는다. 좁은 막대에 우겨넣으면 글자가 잘려서
-            // 아무것도 안 쓴 것만 못하다 — 그 경우 툴팁이 받는다.
-            let label = p.width >= 12 ? "<b>\(esc(mt.title))</b>" : ""
+            // 이름은 막대가 몇 글자라도 담을 때만 안에 넣는다. 좁은 막대에 우겨넣으면 글자가 잘려서
+            // 아무것도 안 쓴 것만 못하다 — 그 경우 툴팁이 받는다. 다만 문턱이 12%면 한 시간짜리
+            // 회의도(하루 일곱 시간 중 9%) 이름을 잃어서, 가장 밝게 그려지는 막대가 아무것도 안
+            // 쓰인 흰 덩어리로 남았다.
+            let label = p.width >= 6 ? "<b>\(esc(mt.title))</b>" : ""
             return "<i class=\"b\(p.long ? " long" : "")\" style=\"left:\(fmt(p.left))%;width:\(fmt(p.width))%\" "
                 + "title=\"\(esc(mt.title)) · \(uiSpan(mt.seconds))\">\(label)</i>"
         }.joined()

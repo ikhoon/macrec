@@ -57,6 +57,16 @@ func wrappedGap(from: Int, to: Int) -> Int {
     return d
 }
 
+/// A meeting's name as a person reads it. `facts.meetings` was written straight from the file stem, so
+/// the digest's timeline band labelled the day with "2026-09-02-1700-spec-gap-review" — the file
+/// name leaking onto the app's most finished screen. A stem carries the same title with the date, the
+/// time and the hyphens still in it; anything else is already a name and is left alone. Applied when the
+/// sidecar is written AND when it is read, so the ones already on disk read right too. Pure + selftested.
+func digestMeetingTitle(_ raw: String) -> String {
+    guard let p = parseLibraryStem(raw) else { return raw }
+    return p.title ?? ""
+}
+
 /// The app-owned block: total recorded time, each meeting's start and length, and the day's speaker
 /// share. Every value here is measured, so the renderer can show a number without hedging it.
 func digestFactsObject(meetings: [(title: String, facts: TranscriptFacts)]) -> [String: Any] {

@@ -541,11 +541,12 @@ func renderRealLibrary(to dir: URL) -> Never {
     var key: String?
     outer: for d in days {
         for (i, e) in d.entries.enumerated() where e.kind == .transcript {
-            guard let text = try? String(contentsOf: e.url, encoding: .utf8) else { continue }
-            key = WebChrome.rowKey(day: d.day, index: i)
             // 요약이 있는 회의를 고른다 — 요약 화면은 실제 파일에서만 보이는 문제가 있다(볼트의
-            // 요약에는 파일 이름 H1과 러너 제목이 겹쳐 있다).
-            guard e.summaryURL != nil else { continue }
+            // 요약에는 파일 이름 H1과 러너 제목이 겹쳐 있다). 자리와 본문은 함께 정해진다:
+            // 자리만 먼저 잡아 두면 본문 없는 행이 골라진 화면이 나온다.
+            guard e.summaryURL != nil,
+                  let text = try? String(contentsOf: e.url, encoding: .utf8) else { continue }
+            key = WebChrome.rowKey(day: d.day, index: i)
             body = WebChrome.docActions(rowKey: key!, canExport: true, pendingDelete: false,
                                         tabs: docTabs, currentTab: "transcript")
                 + WebChrome.transcriptDocHTML(title: e.title ?? t("(untitled)"), day: e.day, text: text,

@@ -155,7 +155,7 @@ func dayTranscriptFacts(day: String) -> [(title: String, facts: TranscriptFacts)
         let stem = (name as NSString).deletingPathExtension
         guard let text = try? String(contentsOfFile: dir.appendingPathComponent(name).path, encoding: .utf8),
               let f = transcriptFacts(text) else { return nil }
-        return (stem, f)
+        return (digestMeetingTitle(stem), f)
     }
 }
 

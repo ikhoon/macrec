@@ -897,6 +897,28 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
           armed.pendingDelete == "d~1"
               && applyWebEvent(.find(query: "x"), to: armed).state.pendingDelete == nil
               && applyWebEvent(.scope(digestOnly: true), to: armed).state.pendingDelete == nil)
+    // 218건을 왼쪽에 쌓아 두고 오른쪽 4분의 3을 "Pick one on the left."로 비운 채 열렸다.
+    do {
+        let days = [LibraryDay(day: "2026-09-02", entries: [
+            LibraryEntry(day: "2026-09-02", time: "11:00", title: "a", kind: .transcript,
+                         url: URL(fileURLWithPath: "/a.md"), summaryURL: nil, audioURL: nil),
+            LibraryEntry(day: "2026-09-02", time: "17:00", title: "b", kind: .transcript,
+                         url: URL(fileURLWithPath: "/b.md"), summaryURL: nil, audioURL: nil),
+        ]), LibraryDay(day: "2026-09-01", entries: [
+            LibraryEntry(day: "2026-09-01", time: "10:30", title: "c", kind: .transcript,
+                         url: URL(fileURLWithPath: "/c.md"), summaryURL: nil, audioURL: nil),
+        ])]
+        check("목록에 줄이 있으면 문서 자리를 비워 두지 않는다 — 가장 최근 것이 열린다",
+              libraryShownKey(days: days, selectedKey: nil, monthMode: false) == "2026-09-02~0"
+                  // 이미 고른 것이 있으면 건드리지 않는다.
+                  && libraryShownKey(days: days, selectedKey: "2026-09-01~0", monthMode: false) == "2026-09-01~0"
+                  // 달력은 그리드가 문서 자리를 쓴다 — 누르지도 않은 날이 골라져 보이면 안 된다.
+                  && libraryShownKey(days: days, selectedKey: nil, monthMode: true) == nil
+                  // 고를 것이 없으면 아무것도 고르지 않는다.
+                  && libraryShownKey(days: [], selectedKey: nil, monthMode: false) == nil
+                  && libraryShownKey(days: [LibraryDay(day: "2026-09-02", entries: [])],
+                                     selectedKey: nil, monthMode: false) == nil)
+    }
     check("빈 화면: 비어 있는 이유를 구분하고, 걸러서 빈 화면에는 빠져나갈 길이 있다",
           libraryEmptyReason(hasAny: true, shownEmpty: false, query: "", digestOnly: false) == .notEmpty
               && libraryEmptyReason(hasAny: false, shownEmpty: true, query: "", digestOnly: false) == .never
@@ -961,6 +983,31 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   // 회의가 하나도 없는 날에도 타임라인이 빈 껍데기로 남지 않는다.
                   && WebChrome.digestTimelineHTML(DigestModel()).contains(t("No meetings recorded.")))
     }
+    // 다이제스트 띠가 파일 이름으로 하루를 라벨링하고 있었다 — 앱에서 가장 공들인 화면에 파일
+    // 이름이 새어 나왔다. 쓸 때도 읽을 때도 같은 함수를 지나므로 이미 디스크에 있는 것도 바로잡힌다.
+    check("다이제스트: 회의 이름은 파일 이름이 아니라 사람이 읽는 제목이다",
+          digestMeetingTitle("2026-09-02-1700-spec-gap-review") == "spec gap review"
+              // 시각까지만 있는 이름은 제목이 없다 — 지어내지 않고 비운다.
+              && digestMeetingTitle("2026-09-02-1700") == ""
+              && digestMeetingTitle("2026-09-02") == ""
+              // 이미 사람이 읽는 이름이면 손대지 않는다.
+              && digestMeetingTitle("Weekly platform sync") == "Weekly platform sync"
+              && digestMeetingTitle("") == "")
+    // 하루 띠: 한 시간짜리 회의가 하루 일곱 시간 중 9%라 이름을 잃었고, 가장 밝게 그려지는 막대가
+    // 아무것도 안 쓰인 흰 덩어리로 남았다. 숫자는 실제 사이드카에서 그대로 가져왔다.
+    do {
+        let strip = WebChrome.dayStripHTML([
+            .init(title: "morning review", startSeconds: 39601, seconds: 2219),
+            .init(title: "afternoon sync", startSeconds: 61255, seconds: 3537),
+        ])
+        check("하루 띠: 한 시간짜리 회의도 막대 안에 이름을 갖는다 (빈 흰 덩어리가 아니라)",
+              strip.contains(">morning review<") && strip.contains(">afternoon sync<")
+                  // 정말 좁은 막대는 여전히 툴팁이 받는다 — 우겨넣으면 한 글자만 남는다.
+                  && !WebChrome.dayStripHTML([
+                      .init(title: "long one", startSeconds: 0, seconds: 36000),
+                      .init(title: "blink", startSeconds: 36000, seconds: 60),
+                  ]).contains(">blink<"))
+    }
     // 달력 칸: 칩 수와 칸 높이가 같은 곳에서 나온다. 78px에 칩 셋을 넣었더니 "+N"이 잘렸고,
     // 넘쳤다는 표시가 잘리면 넘쳤다는 사실 자체가 안 보인다 — 실제 라이브러리를 렌더해서 잡았다.
     check("달력 칸: 높이가 칩 수를 따라간다 (넘침 표시가 잘리지 않는다)",
@@ -991,7 +1038,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         func page() -> String { w.pageSource?() ?? "" }
         func send(_ e: WebEvent) { w.onEvent?(e) }
 
-        let opened = page()                                    // 아무것도 안 고른 첫 화면
+        let opened = page()                                    // 막 열린 화면 — 가장 최근 것이 이미 펴져 있다
         send(.open(rowKey: WebChrome.rowKey(day: fix[0].day, index: 1)))
         let onKickoff = page()                                 // "project kickoff"를 고른 화면
         send(.go(section: "status"))
@@ -1013,10 +1060,21 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         send(.cancelDelete)
         let afterCancel = page()
 
+        // 라이브러리가 진짜로 비면 문서 자리도 비어야 한다 — 자동 선택이 그 화면을 가리면 안 된다.
+        w.scanForWindow = { [] }
+        w.state = WebLibraryState()
+        let onEmptyLibrary = page()
+
         w.scanForWindow = savedScan
         w.state = savedState
         check("웹 창: 이벤트를 넣으면 화면이 실제로 그만큼 바뀐다 (배선 전체)",
-              opened.contains(t("Pick one on the left."))                        // 고른 것이 없다
+              // 열자마자 가장 최근 것이 펴져 있다. 고를 것이 있는데 비운 화면은 일을 시키는 것이다.
+              !opened.contains(t("Pick one on the left."))
+                  && opened.contains("macrec-delete-ask:")                       // 진짜 문서가 그려졌다
+                  && opened.contains("class=\"row on\"")                         // 그 줄에 불이 들어와 있다
+                  // 아무것도 없으면 자동 선택도 없고, 아직 아무것도 없다는 화면이 나온다.
+                  && !onEmptyLibrary.contains(t("Pick one on the left."))
+                  && onEmptyLibrary.contains(t("Nothing recorded yet"))
                   && !onKickoff.contains(t("Pick one on the left."))
                   && onKickoff.contains("project kickoff")                       // 고른 회의가 본문에 있다
                   && onKickoff.contains("macrec-delete-ask:")                    // 행동 줄이 붙는다

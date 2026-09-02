@@ -488,13 +488,14 @@ s14() {
   fi
   local dir="$SCRATCH/real" out
   out=$(MR_TRANSCRIPTS_DIR="$tdir" "$bin" web-window "$dir" --real 2>&1)
-  # 기본 폭 / 좁은 창 / 월, 그리고 사이드카가 있으면 다이제스트, 요약이 있으면 요약 문서.
-  # 좁은 창이 따로 있는 이유는 제목이 거기서만 잘리기 때문이고, 다이제스트는 이 창에서 가장
-  # 공들인 화면이기 때문이며, 요약은 실제 파일에서만 보이는 문제가 있었기 때문이다(제목 중복).
-  # 다이제스트는 사이드카가 있는 날에만 나온다 — 없으면 그 한 장만 빠지고 나머지는 그대로다.
+  # 기본 폭 / 좁은 창 / 월 / 요약 / 다이제스트. 좁은 창이 따로 있는 이유는 제목이 거기서만 잘리기
+  # 때문이고, 다이제스트는 이 창에서 가장 공들인 화면이기 때문이며, 요약은 실제 파일에서만 보이는
+  # 문제가 있었기 때문이다(제목 중복). 요약과 다이제스트도 필수다: 하네스가 일회용 저장소에서
+  # summaryOut/dailyDigestOut을 읽는 바람에 208개의 요약과 50개의 다이제스트가 통째로 사라진 채로
+  # 이 검사가 초록이었다 — 없어진 것을 SKIP도 FAIL도 아닌 침묵으로 넘기면 다시 그렇게 된다.
   if print -r -- "$out" | grep -q "real ✓" && [[ -s "$dir/real.png" && -s "$dir/real-narrow.png" \
-     && -s "$dir/real-month.png" ]]; then
-    pass "s14: $(print -r -- "$out" | head -1 | sed 's/web-window --real: //') — 세 화면 모두 비어 있지 않다"
+     && -s "$dir/real-month.png" && -s "$dir/real-summary.png" && -s "$dir/real-digest.png" ]]; then
+    pass "s14: $(print -r -- "$out" | head -1 | sed 's/web-window --real: //') — 다섯 화면 모두 비어 있지 않다"
   else
     fail "s14: 실제 라이브러리 렌더 실패 — $(print -r -- "$out" | tail -2 | tr '\n' ' ')"
   fi

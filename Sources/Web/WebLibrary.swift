@@ -137,6 +137,19 @@ func rebindSelection(days: [LibraryDay], key: String?, anchor: LibraryAnchor?, u
             LibraryAnchor(day: d.day, time: anchor.time, kind: anchor.kind, index: hit.offset))
 }
 
+/// 화면에 실제로 열릴 줄. 고른 것이 있으면 그것, 없으면 가장 최근 것.
+///
+/// 창이 218건을 왼쪽에 쌓아 두고 오른쪽 4분의 3을 "Pick one on the left."로 비운 채 열렸다. 고를
+/// 것이 있는데 아무것도 안 보여 주는 화면은 사용자에게 일을 시키는 것이다 — 메일도 노트도 사진도
+/// 열자마자 가장 최근 것을 편다. 필터나 검색이 고른 줄을 지운 뒤에도 같다: 결과가 있으면 맨 위가
+/// 열린다. 달력 모드만 예외다 — 그리드가 문서 자리를 통째로 쓰므로 고른 것이 그려질 곳이 없고,
+/// 누르지도 않은 날이 골라진 것처럼 보인다. 순수 함수 + 셀프테스트.
+func libraryShownKey(days: [LibraryDay], selectedKey: String?, monthMode: Bool) -> String? {
+    if let selectedKey { return selectedKey }
+    guard !monthMode, let newest = days.first, !newest.entries.isEmpty else { return nil }
+    return WebChrome.rowKey(day: newest.day, index: 0)
+}
+
 // MARK: - 목록이 빈 이유
 
 /// 목록이 빈 이유. 셋은 서로 다른 화면이 필요하다 — "아직 아무것도 없다"와 "검색에 안 걸렸다"에
