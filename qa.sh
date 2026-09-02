@@ -494,8 +494,9 @@ s14() {
   # summaryOut/dailyDigestOut을 읽는 바람에 208개의 요약과 50개의 다이제스트가 통째로 사라진 채로
   # 이 검사가 초록이었다 — 없어진 것을 SKIP도 FAIL도 아닌 침묵으로 넘기면 다시 그렇게 된다.
   if print -r -- "$out" | grep -q "real ✓" && [[ -s "$dir/real.png" && -s "$dir/real-narrow.png" \
-     && -s "$dir/real-month.png" && -s "$dir/real-summary.png" && -s "$dir/real-digest.png" ]]; then
-    pass "s14: $(print -r -- "$out" | head -1 | sed 's/web-window --real: //') — 다섯 화면 모두 비어 있지 않다"
+     && -s "$dir/real-month.png" && -s "$dir/real-summary.png" && -s "$dir/real-digest.png" \
+     && -s "$dir/real-timeline.png" ]]; then
+    pass "s14: $(print -r -- "$out" | head -1 | sed 's/web-window --real: //') — 여섯 화면 모두 비어 있지 않다"
   else
     fail "s14: 실제 라이브러리 렌더 실패 — $(print -r -- "$out" | tail -2 | tr '\n' ' ')"
   fi

@@ -38,10 +38,20 @@ func parseDigestSidecar(_ json: String) -> DigestModel? {
     }
     let f = o["facts"] as? [String: Any] ?? [:]
     m.recordedSeconds = f["recordedSeconds"] as? Int ?? 0
-    m.meetings = ((f["meetings"] as? [[String: Any]]) ?? []).compactMap {
-        guard let s = $0["startSeconds"] as? Int, let d = $0["seconds"] as? Int else { return nil }
-        // 이미 쓰여 있는 사이드카에는 파일 이름이 들어 있다 — 읽을 때도 사람이 읽는 이름으로 편다.
-        return .init(title: digestMeetingTitle($0["title"] as? String ?? ""), startSeconds: s, seconds: d)
+    let measured = ((f["meetings"] as? [[String: Any]]) ?? [])
+        .compactMap { e -> (stem: String, start: Int, seconds: Int)? in
+            guard let start = e["startSeconds"] as? Int, let d = e["seconds"] as? Int else { return nil }
+            return (e["title"] as? String ?? "", start, d)
+        }
+    // 러너가 부른 이름을 앱이 잰 회의에 잇는다. 결정이 가리키는 이름과 화면이 그리는 이름이
+    // 갈라져 있으면 "결정 17"과 회의마다의 "결정 없음"이 같은 화면에 뜬다.
+    let runner = ((o["meetings"] as? [[String: Any]]) ?? []).map {
+        (time: $0["time"] as? String ?? "", title: $0["title"] as? String ?? "")
+    }
+    let names = joinDigestMeetingTitles(startSeconds: measured.map(\.start), stems: measured.map(\.stem),
+                                        runner: runner)
+    m.meetings = measured.enumerated().map {
+        .init(title: names[$0.offset], startSeconds: $0.element.start, seconds: $0.element.seconds)
     }
     m.speech = ((f["speech"] as? [[String: Any]]) ?? []).compactMap {
         guard let w = $0["speaker"] as? String, let s = $0["seconds"] as? Int else { return nil }

@@ -993,6 +993,49 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               // 이미 사람이 읽는 이름이면 손대지 않는다.
               && digestMeetingTitle("Weekly platform sync") == "Weekly platform sync"
               && digestMeetingTitle("") == "")
+    // 그리고 그 이음이 실제로 화면까지 간다. 순수 함수만 검사하면 parseDigestSidecar가 그것을
+    // 안 부르게 바뀌어도 전부 초록이다 — 이 앱에서 반복된 결함이 정확히 그 모양이다(조각은 통과,
+    // 가운데 배선이 끊김). 그래서 진짜 사이드카를 넣고 나온 타임라인 HTML을 읽는다.
+    do {
+        let side = """
+        {"date":"2026-09-02",
+         "meetings":[{"time":"11:00","title":"내부 리뷰"}],
+         "decisions":[{"text":"임계값은 실측으로 정한다","meeting":"내부 리뷰"}],
+         "actionItems":[],
+         "facts":{"recordedSeconds":2219,
+                  "meetings":[{"title":"2026-09-02-1100-internal-review",
+                               "startSeconds":39601,"seconds":2219}],
+                  "speech":[]}}
+        """
+        let line = parseDigestSidecar(side).map { WebChrome.digestTimelineHTML($0) } ?? ""
+        check("다이제스트 타임라인: 결정이 회의 아래에 실제로 붙는다 (머리는 17, 아래는 \"없음\"이 아니라)",
+              line.contains("내부 리뷰") && line.contains("임계값은 실측으로 정한다")
+                  && !line.contains(t("No decisions"))
+                  // 파일 이름은 화면에 남지 않는다.
+                  && !line.contains("2026-09-02-1100-internal-review"))
+    }
+    // 머리는 "결정 17"이라 쓰고 바로 아래 회의마다 "결정 없음"이 떴다 — 결정은 러너가 부른 이름으로
+    // 회의를 가리키는데 화면은 앱이 잰 facts의 파일 이름으로 회의를 그려서, 둘이 절대 안 만났다.
+    check("다이제스트: 러너가 부른 회의 이름이 앱이 잰 회의에 시각으로 이어 붙는다",
+          joinDigestMeetingTitles(startSeconds: [39601, 61255],
+                                  stems: ["2026-09-02-1100-internal-review",
+                                          "2026-09-02-1700-spec-gap-review"],
+                                  runner: [("11:00", "SLI·SLO 정의 내부 리뷰"),
+                                           ("17:00", "사양 갭·일정 논의")])
+          == ["SLI·SLO 정의 내부 리뷰", "사양 갭·일정 논의"]
+              // 30분을 넘게 어긋나면 남남 — 지어내 붙이지 않고 파일 이름의 제목으로 떨어진다.
+              && joinDigestMeetingTitles(startSeconds: [39601], stems: ["2026-09-02-1100-internal-review"],
+                                         runner: [("15:00", "다른 회의")]) == ["internal review"]
+              // 러너 줄 하나는 회의 하나에만 — 같은 이름이 둘에 붙으면 결정이 두 번 달린다.
+              && joinDigestMeetingTitles(startSeconds: [39600, 40200],
+                                         stems: ["2026-09-02-1100-a", "2026-09-02-1110-b"],
+                                         runner: [("11:00", "하나뿐인 이름")])
+              == ["하나뿐인 이름", "b"]
+              // 러너가 아무 회의도 안 적었으면 전부 파일 이름에서 뽑는다.
+              && joinDigestMeetingTitles(startSeconds: [39601], stems: ["2026-09-02-1100-internal-review"],
+                                         runner: []) == ["internal review"]
+              && clockHMSeconds("11:00") == 39600 && clockHMSeconds("24:00") == nil
+              && clockHMSeconds("11") == nil && clockHMSeconds("") == nil)
     // 하루 띠: 한 시간짜리 회의가 하루 일곱 시간 중 9%라 이름을 잃었고, 가장 밝게 그려지는 막대가
     // 아무것도 안 쓰인 흰 덩어리로 남았다. 숫자는 실제 사이드카에서 그대로 가져왔다.
     do {

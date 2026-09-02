@@ -578,16 +578,23 @@ func renderRealLibrary(to dir: URL) -> Never {
                                                                      today: today, selectedKey: nil))
     // 가장 최근 다이제스트. 사이드카가 있으면 공간안으로 — 이 창에서 가장 공들인 화면인데
     // 픽스처로만 봐 왔다.
+    // 갈래는 둘 다 그린다. 타임라인은 결정을 회의 이름으로 맞춰 붙이는데, 그 맞춤이 어긋나면
+    // "하루 종일 아무것도 정해지지 않았다"는 화면이 나온다 — 공간안만 봐서는 절대 안 보인다.
     var digestPage: String?
+    var timelinePage: String?
     outerD: for d in days {
         for (i, e) in d.entries.enumerated() where e.kind == .digest {
             guard let side = try? String(contentsOfFile: structuredSidecarPath(digestPath: e.url.path),
                                          encoding: .utf8),
                 let model = parseDigestSidecar(side) else { continue }
-            digestPage = WebChrome.libraryPage(days: days,
-                                               selectedKey: WebChrome.rowKey(day: d.day, index: i),
-                                               body: WebChrome.digestSpaceHTML(model), today: today,
-                                               yesterday: "", capture: ("Recording", "ok"))
+            func pageWith(_ body: String) -> String {
+                WebChrome.libraryPage(days: days,
+                                      selectedKey: WebChrome.rowKey(day: d.day, index: i),
+                                      body: body, today: today,
+                                      yesterday: "", capture: ("Recording", "ok"))
+            }
+            digestPage = pageWith(WebChrome.digestSpaceHTML(model))
+            timelinePage = pageWith(WebChrome.digestTimelineHTML(model))
             break outerD
         }
     }
@@ -598,6 +605,7 @@ func renderRealLibrary(to dir: URL) -> Never {
                                 ("real-narrow", NSSize(width: 820, height: 700), page),
                                 ("real-month", NSSize(width: 1320, height: 900), month)]
         + (digestPage.map { [("real-digest", NSSize(width: 1320, height: 1100), $0)] } ?? [])
+        + (timelinePage.map { [("real-timeline", NSSize(width: 1320, height: 1100), $0)] } ?? [])
         + (summaryReal.map { [("real-summary", NSSize(width: 1320, height: 900), $0)] } ?? [])
     {
         pending += 1

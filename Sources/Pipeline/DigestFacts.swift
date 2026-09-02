@@ -67,6 +67,42 @@ func digestMeetingTitle(_ raw: String) -> String {
     return p.title ?? ""
 }
 
+/// "11:00" → 39600. Anything else is nil rather than a guess.
+func clockHMSeconds(_ hhmm: String) -> Int? {
+    let parts = hhmm.split(separator: ":")
+    guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]),
+          (0..<24).contains(h), (0..<60).contains(m) else { return nil }
+    return h * 3600 + m * 60
+}
+
+/// 회의 이름을 하나로 맞춘다 — 결정이 가리키는 이름과 화면이 그리는 이름.
+///
+/// 사이드카는 한 회의를 두 번 적는다: 러너가 쓴 `meetings`(시각 + 사람이 읽는 제목)와 앱이 잰
+/// `facts.meetings`(시작 초 + 길이 + 파일 이름). 결정은 러너의 이름으로 회의를 가리키는데 타임라인은
+/// facts의 이름으로 회의를 그려서, 머리에 "결정 17"이라 쓰고 바로 아래 회의마다 "결정 없음"이 뜨는
+/// 화면이 나왔다 — 스스로를 반박하는 화면이다.
+///
+/// 시각으로 잇는다. 파일 이름의 시각과 첫 스탬프는 몇 분까지 어긋나므로 가장 가까운 것을 고르고,
+/// 30분을 넘으면 남남으로 둔다. 러너의 줄 하나는 회의 하나에만 붙는다 — 같은 이름이 두 회의에
+/// 붙으면 결정이 양쪽에 두 번 달린다. 못 이으면 파일 이름에서 뽑은 제목으로 떨어진다.
+/// Pure + selftested.
+func joinDigestMeetingTitles(startSeconds: [Int], stems: [String],
+                             runner: [(time: String, title: String)]) -> [String] {
+    var free = runner.enumerated().compactMap { i, r -> (i: Int, at: Int, title: String)? in
+        guard let at = clockHMSeconds(r.time), !r.title.isEmpty else { return nil }
+        return (i, at, r.title)
+    }
+    return startSeconds.enumerated().map { k, start in
+        let fallback = digestMeetingTitle(k < stems.count ? stems[k] : "")
+        guard let best = free.enumerated()
+            .min(by: { abs($0.element.at - start) < abs($1.element.at - start) }),
+            abs(best.element.at - start) <= 1800
+        else { return fallback }
+        free.remove(at: best.offset)
+        return best.element.title
+    }
+}
+
 /// The app-owned block: total recorded time, each meeting's start and length, and the day's speaker
 /// share. Every value here is measured, so the renderer can show a number without hedging it.
 func digestFactsObject(meetings: [(title: String, facts: TranscriptFacts)]) -> [String: Any] {

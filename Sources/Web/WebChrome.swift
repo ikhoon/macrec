@@ -312,7 +312,9 @@ enum WebChrome {
     .evh .n{color:var(--tx);font-weight:620;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .evh .d{font:11px ui-monospace,Menlo,monospace;color:#8E8E99;margin-left:auto;flex:none}
     .ev ul{margin:0 0 0 1.15em;font-size:13.5px;color:var(--tx2)}
-    .ev li{margin:.18em 0}
+    /* 결정 한 줄도 읽기 폭으로. 공간안의 결정은 44ch로 묶여 있는데 흐름의 같은 문장만 창 폭을
+       다 써서, 같은 문장이 화면마다 다른 길이로 읽혔다. */
+    .ev li{margin:.18em 0;max-width:64ch}
     .ev li::marker{color:#8E8E99}
     .ev .none{margin:0}
     /* 숫자 타일은 격자에 앉는다 — 폭이 제각각이면 줄이 아니라 흩어진 덩어리로 읽힌다 */
