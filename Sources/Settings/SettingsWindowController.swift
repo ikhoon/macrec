@@ -890,6 +890,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
             func walk(_ v: NSView) {
                 if v.isHidden { return }         // hidden tab sections (Summaries Mode) aren't laid out — skip
                 if v is NSScroller { return }   // overlay scrollbars are chrome (0-wide when hidden, sit over content)
+                // A caption whose row is too short for it loses its last line with no visible sign —
+                // "Add the API key below to use this" simply stopped there. Collapsed and overlapping
+                // were caught; silently cut off was not, and it is the same class of breakage.
+                if let l = v as? WrappingLabel, let cell = l.cell, l.bounds.width > 4 {
+                    let need = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: l.bounds.width,
+                                                              height: .greatestFiniteMagnitude)).height
+                    if need > l.bounds.height + 1 {
+                        issues.append("\(title): caption clipped to \(Int(l.bounds.height))pt, needs "
+                            + "\(Int(need))pt at \(Int(l.bounds.width))pt wide — \"\(l.stringValue.prefix(48))\"")
+                    }
+                }
                 if v is NSControl || v is NSTextView {
                     let f = v.frame
                     if f.width < 4 || f.height < 4 {
