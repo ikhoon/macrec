@@ -290,6 +290,32 @@ func settingsSelftests(_ check: (String, Bool) -> Void) {
     check("keychain: engine readiness and opening Settings request no secrets",
           Keychain.secretRequestsForTest == secretsBefore
           && sw.keyFieldsForTest.allSatisfy { $0.isEmpty || $0 == SettingsWindowController.keyMask })
+    // `buildForm()` runs once in `init`, so "Add the API key below to use this engine." was frozen at
+    // launch: type the key, save, and the row kept asking for it until the app restarted. Now that the
+    // Save alert fires only on a CHANGE, this caption is the standing signal — it has to track reality.
+    // Driven against a throwaway store, never the user's real credentials.
+    do {
+        let hint = "Add the API key below to use this engine."
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("macrec-selftest-creds-\(UUID().uuidString).json")
+        let wasDisabled = Keychain.disabled
+        Keychain.fileOverrideForTest = tmp
+        Keychain.disabled = false
+        Keychain.forgetCacheForTest()
+        _ = sw.loadForTest()
+        let asking = sw.liveCaptionTextsForTest.filter { $0.hasSuffix(hint) }.count
+        Keychain.set("openai", "selftest-not-a-real-key")
+        Keychain.forgetCacheForTest()
+        _ = sw.loadForTest()
+        let stillAsking = sw.liveCaptionTextsForTest.filter { $0.hasSuffix(hint) }.count
+        Keychain.disabled = wasDisabled
+        Keychain.fileOverrideForTest = nil
+        Keychain.forgetCacheForTest()
+        try? FileManager.default.removeItem(at: tmp)
+        _ = sw.loadForTest()
+        check("settings: the \"add the API key\" caption tracks the credential store, not launch time",
+              asking > 0 && stillAsking == asking - 1)
+    }
     // MR_KEYCHAIN_ROUNDTRIP=1 drives the REAL Keychain against a throwaway account. It writes,
     // reads back, overwrites and deletes — proving `set` recreates the item (SecItemUpdate leaves
     // the creating process's ACL in place, which is how a credential ends up asking the wrong
@@ -328,6 +354,14 @@ func settingsSelftests(_ check: (String, Bool) -> Void) {
                                      translationProvider: .deepl, deeplReady: true).isEmpty     // key present → fine
           && missingCredentialLabels(engines: [], engineEnabled: { _ in false }, engineReady: { _ in false },
                                      translationProvider: .apple, deeplReady: false).isEmpty)   // Apple needs no key
+    // Written as a state check, the alert fired on EVERY Save for as long as the engine stayed on
+    // without a key — changing the transcript folder popped an OpenAI warning. It is a change notice.
+    check("live: the missing-key alert names only what this Save changed, not the standing situation",
+          newlyMissingCredentials(before: ["OpenAI"], after: ["OpenAI"]).isEmpty          // the incident
+          && newlyMissingCredentials(before: [], after: ["OpenAI"]) == ["OpenAI"]         // just switched on
+          && newlyMissingCredentials(before: ["OpenAI"], after: []).isEmpty               // switched off again
+          && newlyMissingCredentials(before: ["OpenAI"], after: ["OpenAI", "DeepL translation"])
+          == ["DeepL translation"])                                                       // only the new one
     // Indexing allCases picked the wrong engine as soon as one was filtered out of the menu.
     check("live: a popup index maps into the FILTERED list, never into allCases",
           engineAtPopupIndex(1, choices: [.whisper, .deepgram, .openai, .gladia]) == .deepgram

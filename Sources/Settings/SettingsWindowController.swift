@@ -85,6 +85,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
     /// on AND the engine is ready (key present / binary installed) — see `selectableLiveEngines`.
     private let engineSwitches: [(engine: LiveEngine, box: NSSwitch)] =
         LiveEngine.allCases.map { ($0, NSSwitch()) }
+    /// Row captions whose text depends on state that changes while the app runs — an engine's
+    /// "Add the API key below" hint above all. `buildForm()` runs once in `init`, so a caption baked in
+    /// there is a snapshot: add the key, save, and the row still tells you to add it until the next
+    /// launch. `load()` re-renders these on every open and after every Save.
+    private var liveCaptions: [(label: WrappingLabel, text: () -> String)] = []
     private let savedLabel = NSTextField(labelWithString: "✓ Saved")   // transient confirmation for a non-closing Save
     private var savedFlash: DispatchWorkItem?
     private var flashGen = 0                          // fences a stale fade-completion from hiding a newer flash
@@ -304,7 +309,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
         // rounded card of Rows. A Row is a title (+ optional description) on the LEFT and one control
         // on the RIGHT — or, for wide controls (text fields, path pickers, editors), the control
         // stacked full-width BELOW the title. Roles are explicit here, not derived from view types.
-        struct Row { let name: String; let desc: String?; let control: NSView?; let wide: Bool }
+        struct Row {
+            let name: String; let desc: String?; let control: NSView?; let wide: Bool
+            /// Re-renders `desc` whenever the form reloads. nil = the caption never changes.
+            var liveDesc: (() -> String)?
+        }
         struct Section {
             let header: String?; let note: String?; let rows: [Row]; let group: String?; let icon: NSImage?
             // `group` tags a section so a control (e.g. the Summaries Mode segment) can show/hide it
@@ -335,7 +344,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
             name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             host.addSubview(name)
             let desc: WrappingLabel? = row.desc.map { wrappingCaption($0) }
-            if let d = desc { host.addSubview(d) }
+            if let d = desc {
+                host.addSubview(d)
+                if let live = row.liveDesc { liveCaptions.append((d, live)) }
+            }
             var cs: [NSLayoutConstraint] = [
                 name.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 14),
                 name.topAnchor.constraint(equalTo: host.topAnchor, constant: 11),
@@ -632,8 +644,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
         // In a vendor section the header already names the engine, so the row says what the switch does;
         // under "On-device" the row IS the engine's name, because two engines share that header.
         func engineRow(_ e: LiveEngine, _ desc: String, named: Bool = false) -> Row {
-            sw(engineSwitch(e), named ? e.plainTitle : "Use for live captions",
-               desc + (e.notReadyReason.map { " \($0)" } ?? ""))
+            let caption = { desc + (e.notReadyReason.map { " \($0)" } ?? "") }
+            var row = sw(engineSwitch(e), named ? e.plainTitle : "Use for live captions", caption())
+            row.liveDesc = caption
+            return row
         }
         pane("Live Captions", "captions.bubble", .systemTeal, [
             Section(header: nil, note: "Cloud caption engines stream audio off-device — only while the live "
@@ -1167,6 +1181,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
         dailyOutField.stringValue = Pref.explicit(Pref.dailyDigestOut, "MR_DAILY_DIGEST_OUT")
         dailyNameField.stringValue = Pref.explicit(Pref.dailyDigestName, "MR_DAILY_DIGEST_NAME")
         for (engine, box) in engineSwitches { box.state = engine.isEnabled ? .on : .off }
+        refreshLiveCaptions()
         let hm = Pref.str(Pref.dailyDigestTime, "MR_DAILY_DIGEST_TIME", "20:00").split(separator: ":").compactMap { Int($0) }
         var tc = DateComponents(); tc.hour = hm.count == 2 ? hm[0] : 20; tc.minute = hm.count == 2 ? hm[1] : 0
         dailyTimePicker.dateValue = Calendar.current.date(from: tc) ?? Date()
@@ -1334,7 +1349,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
     /// Shown in a key field when a credential is stored. Never a real key, and never saved back.
     static let keyMask = "••••••••••••"
 
+    /// Re-render every state-dependent caption. Save is the other moment they can go stale: the user
+    /// types the key the caption asked for, saves, and the window stays open still asking for it.
+    private func refreshLiveCaptions() {
+        for (label, text) in liveCaptions { label.stringValue = text() }
+    }
+
     func loadForTest() { load() }
+    /// Test hook: the captions as currently rendered, so a selftest can prove they follow the Keychain.
+    var liveCaptionTextsForTest: [String] { liveCaptions.map(\.label.stringValue) }
     var keyFieldsForTest: [String] { [deepgramKeyField, openaiKeyField, gladiaKeyField, elevenlabsKeyField, deeplKeyField].map(\.stringValue) }
     /// Test hook: the tint controlTextDidChange actually applies to a numeric field for `input`.
     func numericTintForTest(_ input: String) -> NSColor {
@@ -1357,13 +1380,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
         // (else it parks/records with no meeting until the next 30 s tick) — same reason as the schedule.
         Pref.calGated, Pref.calGatePad,
     ]
-    /// A switch turned on for an engine with no key silently did nothing: the engine just never appeared
-    /// in the overlay's picker. Say so at the moment the user saves it.
-    private func warnAboutEnginesMissingCredentials() {
+    /// Everything switched on that can't run for want of a credential, as things stand this instant.
+    /// Read once before the save and once after, so the warning can name only what the save changed.
+    private func missingCredentialsNow() -> [String] {
         let selectedProvider = TranslationProvider(rawValue: Pref.d.string(forKey: Pref.translateProvider) ?? "") ?? .apple
-        let missing = missingCredentialLabels(engines: LiveEngine.allCases,
-                                              engineEnabled: { $0.isEnabled }, engineReady: { $0.isReady },
-                                              translationProvider: selectedProvider, deeplReady: TranslationProvider.deepl.isReady)
+        return missingCredentialLabels(engines: LiveEngine.allCases,
+                                       engineEnabled: { $0.isEnabled }, engineReady: { $0.isReady },
+                                       translationProvider: selectedProvider, deeplReady: TranslationProvider.deepl.isReady)
+    }
+
+    /// A switch turned on for an engine with no key silently did nothing: the engine just never appeared
+    /// in the overlay's picker. Say so at the moment the user saves it — and only then. `previously` is
+    /// the same list read before the save, so a Save that left the situation as it found it stays quiet.
+    private func warnAboutEnginesMissingCredentials(previously: [String]) {
+        let missing = newlyMissingCredentials(before: previously, after: missingCredentialsNow())
         guard !missing.isEmpty else { return }
         let names = missing.joined(separator: ", ")
         let a = NSAlert()
@@ -1388,6 +1418,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
 
     @objc private func saveSettings() {
         let engineBefore = engineSettingsDigest()
+        // Read BEFORE the Keychain writes below — afterwards a key the user just typed already exists.
+        let missingBefore = missingCredentialsNow()
         // Keychain first — if a credential write fails, abort BEFORE touching any other setting so
         // the user isn't left with a half-saved state (and no key is silently lost). All-or-nothing:
         // keys saved earlier in the loop are rolled back (best effort) on a later failure.
@@ -1477,7 +1509,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
         }
         // A rotated DeepL key must reach the running overlay even if provider/target didn't change.
         if #available(macOS 26, *) { LiveCaptions.shared.settingsSaved(translationCredsChanged: creds.contains { $0.0 == "deepl" }) }
-        warnAboutEnginesMissingCredentials()
+        refreshLiveCaptions()   // the key the caption asked for may have just arrived
+        warnAboutEnginesMissingCredentials(previously: missingBefore)
         // `stop()` discards the in-progress segment, and Return in any field now fires Save.
         if engineSettingsDigest() != engineBefore { onSave() }
         flashSaved()
