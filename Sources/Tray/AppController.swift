@@ -565,7 +565,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         // resolved so a healthy setup doesn't flash red on first open.
         let tools = toolCache?.value ?? (whisper: true, runner: true)
         h.whisperResolved = tools.whisper; h.runnerResolved = tools.runner
-        h.summary = SummaryStatus.shared.snapshot.0
+        // 후처리가 꺼져 있으면 파이프라인 줄도 없다. 트레이 메뉴는 이 접기를 하고 있었는데 상태
+        // 화면은 안 해서, 요약을 꺼 둔 사람에게 "Summary runner not found on PATH"가 빨간 줄로
+        // 떴다 — 끄기로 한 기능에 대해 고장 났다고 말하는 화면이다.
+        let ppMode = effectivePostProcessMode(rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
+                                              shellCmd: Pref.postProcessCommand)
+        h.now = Date()   // 이 샘플 전체가 이 한 시각을 쓴다 — 백로그 창도 여기서 나온다
+        h.summary = ppMode == .off ? .off : SummaryStatus.shared.snapshot.0
         h.summaryFailedTranscript = SummaryStatus.shared.lastFailedTranscript ?? ""
         let day = todayString()
         let txDir = Pref.str(Pref.txtDir, "MR_TRANSCRIPTS_DIR", NSHomeDirectory() + "/Documents/macrec/transcripts")
@@ -575,10 +581,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         // Only this month's folder can hold today's files — don't walk the whole multi-month tree
         // every 1 Hz tick (review finding).
         let month = String(day.prefix(7))
-        let counts = todayOutputCounts(transcriptStems: stemsInMonth(txDir, month: month),
-                                       summaryStems: stemsInMonth(sumDir, month: month),
+        let txStems = stemsInMonth(txDir, month: month)
+        let sumStems = stemsInMonth(sumDir, month: month)
+        let counts = todayOutputCounts(transcriptStems: txStems, summaryStems: sumStems,
                                        day: day, summariesSideBySide: sideBySide)
         h.transcriptsToday = counts.transcripts; h.summariesToday = counts.summaries
+        // 요약 백로그. 창은 14일이라 달 폴더 둘을 넘지 않는다 — 다달의 트리 전체를 걷는 것과는
+        // 다르다. 요약이 꺼져 있으면 세지도 않는다(디렉터리 읽기 둘을 아끼는 것도 있다).
+        if h.summary != .off {
+            let win = summaryBacklogWindow(now: h.now)
+            // 이 달은 방금 읽었다 — 창이 지난달까지 걸칠 때만 한 번 더 읽는다.
+            let extra = summaryBacklogMonths(window: win).filter { $0 != month }
+            let tx = txStems + extra.flatMap { stemsInMonth(txDir, month: $0) }
+            let sums = sumStems + extra.flatMap { stemsInMonth(sumDir, month: $0) }
+            h.unsummarized = unsummarizedTranscripts(transcriptStems: tx, summaryStems: sums,
+                                                     from: win.from, until: win.until,
+                                                     summariesSideBySide: sideBySide)
+                .map { transcriptPath(root: txDir, stem: $0) }
+        }
         h.digestEnabled = Pref.bool(Pref.dailyDigest, "MR_DAILY_DIGEST", false)
         h.digestTime = Pref.str(Pref.dailyDigestTime, "MR_DAILY_DIGEST_TIME", "20:00")
         h.digestRanToday = Pref.explicit(Pref.dailyDigestLastRun, "") == todayString()
@@ -586,7 +606,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         h.capturedSilenceToday = CaptureSilence.detectedToday()
         h.tapFallbackToday = TapFallback.detectedToday()
         h.notificationsDenied = notifDenied
-        h.now = Date()
         return h
     }
 
@@ -924,6 +943,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             // 실패한 요약이 아니라 지금 녹음 중인 구간을 전사했다 — 버튼 글자와 하는 일이 달랐다.
             case .retrySummary(let path):
                 WebWindow.shared.rerunSummary(transcript: URL(fileURLWithPath: path))
+            case .openMeeting(let path):
+                WebWindow.shared.show(selecting: URL(fileURLWithPath: path))
             case .testCapture: runCaptureTest()
             case .showLog: showLog()
             case .openNotificationSettings:

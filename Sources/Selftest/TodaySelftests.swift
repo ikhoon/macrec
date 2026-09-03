@@ -140,6 +140,47 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
               && todayOutputCounts(transcriptStems: shared, summaryStems: shared,
                                    day: "2026-07-17", summariesSideBySide: true) == (0, 0))
 
+    // 요약이 조용히 사라진 것을 아무도 말하지 않았다. 회의별 요약은 재시도가 없고, 실패했다는
+    // 사실은 메모리 슬롯 하나라 앱을 다시 켜면 없어진다 — 한 주가 지나 회의 셋의 요약이 통째로
+    // 없어진 것을 우연히 발견하게 됐다. 디스크는 알고 있었다.
+    do {
+        let tx = ["2026-09-02-1100-review", "2026-09-02-1700-sync", "2026-09-03-0900-standup",
+                  "2026-08-15-1000-old", "2026-09-02"]           // 마지막은 그날의 다이제스트
+        let sums = ["2026-09-02-1100-review"]
+        let missing = unsummarizedTranscripts(transcriptStems: tx, summaryStems: sums,
+                                              from: "2026-08-20", until: "2026-09-03-0800",
+                                              summariesSideBySide: false)
+        check("today: 요약이 없는 최근 회의를 최신 것부터 센다 (다이제스트·유예·창 밖은 빼고)",
+              missing == ["2026-09-02-1700-sync"]
+                  // 09-03 09:00 회의는 유예(until) 안이라 아직 실패가 아니다.
+                  && !missing.contains("2026-09-03-0900-standup")
+                  // 08-15는 창(from) 밖이다 — 14일을 넘겨 거슬러 가지 않는다.
+                  && !missing.contains("2026-08-15-1000-old")
+                  // 시각 없는 이름은 그날의 다이제스트다. 요약이 붙지 않는다.
+                  && !missing.contains("2026-09-02")
+                  // 나란히 저장하는 설정에서는 "<stem>-sum"이 그 회의의 요약이다.
+                  && unsummarizedTranscripts(transcriptStems: ["2026-09-02-1100-review"],
+                                             summaryStems: ["2026-09-02-1100-review-sum"],
+                                             from: "2026-08-20", until: "2026-09-03-0800",
+                                             summariesSideBySide: true).isEmpty)
+        // 창이 읽는 달은 최대 둘이다. 1 Hz 샘플러가 다달의 트리를 걷지 않는다는 약속은 여기 있다.
+        check("today: 백로그 창은 달 폴더 둘을 넘지 않는다",
+              summaryBacklogMonths(window: ("2026-09-01", "2026-09-03-0800")) == ["2026-09"]
+                  && summaryBacklogMonths(window: ("2026-08-20", "2026-09-03-0800")) == ["2026-08", "2026-09"]
+                  && transcriptPath(root: "/tx", stem: "2026-09-02-1700-sync")
+                  == "/tx/2026-09/2026-09-02-1700-sync.md")
+        var back = ok; back.unsummarized = ["/tx/2026-09/2026-09-02-1700-sync.md"]
+        back.summary = .idle
+        let bRow = todayHealth(back).first { $0.title == "Summaries missing" }
+        var offBack = back; offBack.summary = .off
+        check("today: 요약 백로그는 한 줄과 그 회의로 가는 버튼을 갖는다 (꺼 놨으면 줄도 없다)",
+              bRow?.level == .warn
+                  && bRow?.action == .openMeeting(transcript: "/tx/2026-09/2026-09-02-1700-sync.md")
+                  && healthActionChip(bRow!.action)?.id == "meeting"
+                  // 요약을 꺼 놨으면 없는 것이 정상이다 — 끄기로 한 기능을 고장이라 부르지 않는다.
+                  && todayHealth(offBack).first { $0.title == "Summaries missing" } == nil)
+    }
+
     // The dashboard drives the real view: rows render, layout is clean at BOTH the default and the
     // minimum window size, and each HealthAction maps to the RIGHT button (window wiring). One
     // input that exercises Test / Grant / Retry / no-button together.

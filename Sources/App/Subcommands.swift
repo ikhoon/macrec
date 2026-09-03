@@ -420,7 +420,15 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
                                          today: "2026-03-02", yesterday: "2026-03-01",
                                          capture: ("녹음 중 · 마이크 40%", "ok"))
     // 상태 — 아무 권한도 없는 최악의 상태. 빨간 줄마다 버튼이 붙어 있어야 한다.
-    let badRows = todayHealth(HealthInputs())
+    // 요약이 실패한 줄과 조용히 쌓인 백로그도 함께 — 둘 다 실제로 사람을 물었던 상태이고,
+    // 픽스처에 없으면 그 줄은 아무도 눈으로 본 적 없는 화면으로 남는다.
+    var badIn = HealthInputs()
+    badIn.summary = .failed("2026-03-02-1400-project-kickoff.md", Date(), reason: "Not logged in")
+    badIn.summaryFailedTranscript = "/tx/2026-03/2026-03-02-1400-project-kickoff.md"
+    badIn.unsummarized = ["/tx/2026-03/2026-03-02-1400-project-kickoff.md",
+                          "/tx/2026-03/2026-03-01-1600-weekly.md",
+                          "/tx/2026-02/2026-02-27-0930-standup.md"]
+    let badRows = todayHealth(badIn)
     let statusPage = WebChrome.libraryPage(section: "status", days: [], selectedKey: nil,
                                            body: WebChrome.statusHTML(badRows, hero: healthHero(badRows)),
                                            today: "2026-03-02", yesterday: "2026-03-01",
