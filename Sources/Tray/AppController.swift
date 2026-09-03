@@ -566,6 +566,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         let tools = toolCache?.value ?? (whisper: true, runner: true)
         h.whisperResolved = tools.whisper; h.runnerResolved = tools.runner
         h.summary = SummaryStatus.shared.snapshot.0
+        h.summaryFailedTranscript = SummaryStatus.shared.lastFailedTranscript ?? ""
         let day = todayString()
         let txDir = Pref.str(Pref.txtDir, "MR_TRANSCRIPTS_DIR", NSHomeDirectory() + "/Documents/macrec/transcripts")
         let sumPref = Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT")
@@ -914,7 +915,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             switch action {
             case .grantPermissions: grantPermissions()
             case .openSettings: openSettings()
-            case .retrySummary: flushNow()
+            // 라이브러리의 "요약 다시" 칩과 똑같은 한 함수로 간다. 예전에는 flushNow()를 불러서,
+            // 실패한 요약이 아니라 지금 녹음 중인 구간을 전사했다 — 버튼 글자와 하는 일이 달랐다.
+            case .retrySummary(let path):
+                WebWindow.shared.rerunSummary(transcript: URL(fileURLWithPath: path))
             case .testCapture: runCaptureTest()
             case .showLog: showLog()
             case .openNotificationSettings:

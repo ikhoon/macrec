@@ -168,6 +168,14 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                   }
                   && webEvent(URL(string: "macrec-act:test")!) == .act(id: "test")
                   && webEvent(URL(string: "macrec-act:")!) == nil)
+        // 이름을 구분점 앞에 그대로 꽂아서, 모델 이름이 없을 때 상태 줄이 " · not downloaded"로
+        // 시작했다 — 매달린 가운뎃점은 빠진 단어처럼 읽힌다.
+        check("상태 줄: 이름이 없으면 구분점도 없다",
+              healthDetail("large-v3-turbo", "ready") == "large-v3-turbo · ready"
+                  && healthDetail("", "not downloaded") == "not downloaded"
+                  && healthDetail("   ", "not downloaded") == "not downloaded"
+                  // 그리고 실제로 그 화면에 매달린 구분점이 남지 않는다.
+                  && !actHTML.contains(">· ") && !actHTML.contains("\"· "))
         // 목록 밀도는 표에서 온다. 모르는 값이 그대로 CSS에 꽂히면 아무 규칙도 안 걸린 화면이
         // 조용히 나온다 — 저장된 문자열을 믿지 않는다.
         check("목록 밀도: 표에 있는 값만 규칙이 되고, 모르는 값은 보통으로 떨어진다",
@@ -1103,6 +1111,19 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         send(.cancelDelete)
         let afterCancel = page()
 
+        // 상태 화면의 "다시 시도"가 무엇을 다시 돌릴지 들고 창까지 도착한다. 주소(macrec-act:retry)는
+        // 대상을 안 싣는다 — 창이 지금 화면의 줄에서 되짚기 때문이다. 그 되짚기가 끊기면 버튼은
+        // 살아 있는데 대상이 없다.
+        var failedIn = HealthInputs()
+        failedIn.summary = .failed("x.md", Date(), reason: "Not logged in")
+        failedIn.summaryFailedTranscript = "/tx/2026-07/x.md"
+        w.healthSample = { failedIn }
+        var gotAction: HealthAction?
+        w.onHealthAction = { gotAction = $0 }
+        send(.act(id: "retry"))
+        w.healthSample = { HealthInputs() }
+        w.onHealthAction = nil
+
         // 라이브러리가 진짜로 비면 문서 자리도 비어야 한다 — 자동 선택이 그 화면을 가리면 안 된다.
         w.scanForWindow = { [] }
         w.state = WebLibraryState()
@@ -1112,7 +1133,8 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         w.state = savedState
         check("웹 창: 이벤트를 넣으면 화면이 실제로 그만큼 바뀐다 (배선 전체)",
               // 열자마자 가장 최근 것이 펴져 있다. 고를 것이 있는데 비운 화면은 일을 시키는 것이다.
-              !opened.contains(t("Pick one on the left."))
+              gotAction == .retrySummary(transcript: "/tx/2026-07/x.md")
+                  && !opened.contains(t("Pick one on the left."))
                   && opened.contains("macrec-delete-ask:")                       // 진짜 문서가 그려졌다
                   && opened.contains("class=\"row on\"")                         // 그 줄에 불이 들어와 있다
                   // 아무것도 없으면 자동 선택도 없고, 아직 아무것도 없다는 화면이 나온다.

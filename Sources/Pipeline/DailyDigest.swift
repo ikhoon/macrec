@@ -218,6 +218,10 @@ final class SummaryStatus {
     // `activity` slot only remembers the LAST run, so the engine's automatic run and the Library's
     // Re-run button need this set to keep from racing each other onto the same .partial files.
     private var running = Set<String>()
+    /// 마지막으로 실패한 트랜스크립트의 경로. 상태 화면의 "다시 시도"가 무엇을 다시 돌릴지 아는
+    /// 유일한 길이다 — 파일 이름만 들고 있던 동안 그 버튼은 실패한 요약이 아니라 지금 녹음 중인
+    /// 구간을 전사하고 있었다. 다이제스트의 실패는 여기 안 남는다(다시 돌릴 트랜스크립트가 없다).
+    private var failedTranscript: String?
 
     var current: SummaryActivity { lock.lock(); defer { lock.unlock() }; return activity }
     var lastOutput: String? { lock.lock(); defer { lock.unlock() }; return lastPath }
@@ -225,19 +229,24 @@ final class SummaryStatus {
     /// row then offers to reveal a file for a run that just failed.
     var snapshot: (SummaryActivity, String?) { lock.lock(); defer { lock.unlock() }; return (activity, lastPath) }
 
-    func started(_ file: String) { lock.lock(); activity = .running(file); lock.unlock() }
+    /// 실패한 트랜스크립트의 경로 — 없으면 nil. 다시 돌릴 것이 없다는 뜻이다.
+    var lastFailedTranscript: String? { lock.lock(); defer { lock.unlock() }; return failedTranscript }
+
+    func started(_ file: String) { lock.lock(); activity = .running(file); failedTranscript = nil; lock.unlock() }
     func finished(_ file: String, at date: Date, output: String?) {
-        lock.lock(); activity = .done(file, date); lastPath = output; lock.unlock()
+        lock.lock(); activity = .done(file, date); lastPath = output; failedTranscript = nil; lock.unlock()
     }
-    func failed(_ file: String, at date: Date, reason: String?) {
-        lock.lock(); activity = .failed(file, date, reason: reason); lock.unlock()
+    func failed(_ file: String, at date: Date, reason: String?, transcript: String? = nil) {
+        lock.lock(); activity = .failed(file, date, reason: reason); failedTranscript = transcript; lock.unlock()
     }
 
     func beginRun(path: String) { lock.lock(); running.insert(path); lock.unlock() }
     func endRun(path: String) { lock.lock(); running.remove(path); lock.unlock() }
     func isRunning(path: String) -> Bool { lock.lock(); defer { lock.unlock() }; return running.contains(path) }
 
-    func resetForTest() { lock.lock(); activity = .idle; lastPath = nil; running.removeAll(); lock.unlock() }
+    func resetForTest() {
+        lock.lock(); activity = .idle; lastPath = nil; failedTranscript = nil; running.removeAll(); lock.unlock()
+    }
 }
 
 /// The claude CLI's current OAuth access token, parsed from its own Keychain item JSON. Works around the

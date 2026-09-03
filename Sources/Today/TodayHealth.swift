@@ -28,6 +28,9 @@ struct HealthInputs {
     var runnerResolved = false
     var runnerName = ""
     var summary: SummaryActivity = .off
+    /// The transcript whose summary failed — the file "Retry" would re-run. Empty when there is
+    /// nothing to re-run (a failed daily digest, or a failure this process didn't see).
+    var summaryFailedTranscript = ""
     var transcriptsToday = 0
     var summariesToday = 0
     var digestEnabled = false
@@ -61,7 +64,10 @@ enum HealthAction: Equatable {
     case none
     case grantPermissions
     case openSettings(pane: String)
-    case retrySummary
+    /// 다시 돌릴 트랜스크립트의 경로를 실어 나른다. 경로 없는 "다시 시도"는 무엇을 다시 할지
+    /// 모르므로 버튼이 아니다 — 예전에는 이 행동이 실패한 요약이 아니라 지금 녹음 중인 구간을
+    /// 전사했다. 누를 수 있는 것과 그것이 하는 일은 한 값에서 나온다.
+    case retrySummary(transcript: String)
     case testCapture
     case showLog                    // open the app log (where the #27 "was DOWN" detail lives)
     case openNotificationSettings   // System Settings > Notifications (alerts are off)
@@ -148,11 +154,11 @@ func todayHealth(_ i: HealthInputs) -> [HealthRow] {
 
     // ---- Pipeline ----
     if i.modelReady {
-        rows.append(HealthRow(group: "Pipeline", title: "Model", detail: "\(i.modelName) · ready",
+        rows.append(HealthRow(group: "Pipeline", title: "Model", detail: healthDetail(i.modelName, "ready"),
                               level: .ok, action: .none))
     } else {
         rows.append(HealthRow(group: "Pipeline", title: "Model",
-                              detail: i.modelDownloading ? "\(i.modelName) · downloading…" : "\(i.modelName) · not downloaded",
+                              detail: healthDetail(i.modelName, i.modelDownloading ? "downloading…" : "not downloaded"),
                               level: i.modelDownloading ? .warn : .bad,
                               action: i.modelDownloading ? .none : .openSettings(pane: "Model")))
     }
@@ -174,7 +180,9 @@ func todayHealth(_ i: HealthInputs) -> [HealthRow] {
                               level: .ok, action: .none))
     case .failed(let f, _, let reason):
         rows.append(HealthRow(group: "Pipeline", title: "Summary FAILED",
-                              detail: "\(f) — \(reason ?? "unknown reason")", level: .bad, action: .retrySummary,
+                              detail: "\(f) — \(reason ?? "unknown reason")", level: .bad,
+                              action: i.summaryFailedTranscript.isEmpty
+                                  ? .none : .retrySummary(transcript: i.summaryFailedTranscript),
                               suppressBackgroundAlert: true))   // the pipeline already pushes its own "Summary failed"
     }
 
@@ -213,7 +221,8 @@ func healthAlerts(rows: [HealthRow], lastBad: Set<String>, alerted: Set<String>)
 
 private func pipelineRunnerRow(_ i: HealthInputs, detail: String) -> HealthRow {
     i.runnerResolved
-        ? HealthRow(group: "Pipeline", title: "Summary runner", detail: "\(i.runnerName) · \(detail)", level: .ok, action: .none)
+        ? HealthRow(group: "Pipeline", title: "Summary runner", detail: healthDetail(i.runnerName, detail),
+                    level: .ok, action: .none)
         : HealthRow(group: "Pipeline", title: "Summary runner", detail: "\(i.runnerName) not found on PATH.",
                     level: .bad, action: .openSettings(pane: "Post-processing"))
 }
@@ -273,6 +282,15 @@ struct HealthHero: Equatable {
     let promotedIndex: Int?
 }
 
+/// "name · state", or just the state when there is no name. Interpolating a name straight in front of
+/// the separator wrote a status line that began " · not downloaded" — a dangling middle dot reads as a
+/// missing word, and the reader can't tell whether the name failed to load or was never there.
+/// Pure + selftested.
+func healthDetail(_ name: String, _ state: String) -> String {
+    let n = name.trimmingCharacters(in: .whitespaces)
+    return n.isEmpty ? state : "\(n) · \(state)"
+}
+
 func healthHero(_ rows: [HealthRow]) -> HealthHero {
     // 레벨이 같으면 먼저 온 줄이 이긴다 — todayHealth가 정한 순서(Capture가 앞)를 정렬이 뒤집지 않게.
     let worst = rows.enumerated().max {
@@ -299,7 +317,7 @@ func healthActionChip(_ action: HealthAction) -> (id: String, title: String)? {
     case .none: return nil
     case .grantPermissions: return ("grant", "Grant…")
     case .openSettings: return ("settings", "Settings…")
-    case .retrySummary: return ("retry", "Retry")
+    case .retrySummary: return ("retry", "Retry")   // id는 페이로드와 무관하게 고정 — 주소가 아니라 줄이 대상을 안다
     case .testCapture: return ("test", "Test…")
     case .showLog: return ("log", "Open log")
     case .openNotificationSettings: return ("notifications", "Settings…")

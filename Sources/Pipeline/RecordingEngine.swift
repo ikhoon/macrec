@@ -451,7 +451,7 @@ final class RecordingEngine {
                         return
                     }
                     let why = out.flatMap { reapFailedPostProcess(outPath: $0) }
-                    SummaryStatus.shared.failed(file, at: Date(), reason: why)
+                    SummaryStatus.shared.failed(file, at: Date(), reason: why, transcript: url.path)
                     elog("engine: post-process exited \(status) for \(file)" + (why.map { " — \($0)" } ?? ""))
                     Notifier.push(title: "Summary failed",
                                   body: why ?? "The summary command exited with code \(status) — check Settings › Summaries.")

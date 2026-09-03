@@ -433,6 +433,14 @@ extension WebWindow {
                                   hasSummary: e.summaryURL != nil, phase: phase)
     }
 
+    /// 상태 화면의 "다시 시도"가 오는 길. 라이브러리의 칩과 똑같은 한 함수를 지난다 — 두 버튼이
+    /// 각자 요약을 돌리면 같은 파일에 동시에 붙을 수 있고, 무엇이 눌리는지도 갈라진다.
+    /// 그 회의가 목록에 없으면(지워졌다) 아무 일도 하지 않는다.
+    func rerunSummary(transcript: URL) {
+        guard let hit = libraryEntryToSelect(days: scanForWindow(), target: transcript) else { return }
+        rerunSummary(rowKey: WebChrome.rowKey(day: hit.day, index: hit.index))
+    }
+
     /// 요약을 (다시) 돌린다. 누를 수 있는 상태인지는 그릴 때와 같은 함수가 답한다 — 화면이 낡아
     /// 옛 주소가 도착해도 여기서 다시 막힌다.
     private func rerunSummary(rowKey: String) {
@@ -459,7 +467,7 @@ extension WebWindow {
         } else {
             let why = reapFailedPostProcess(outPath: out) ?? "exit \(status)"
             rerunPhase[target] = .failed(why)
-            SummaryStatus.shared.failed(file, at: Date(), reason: why)
+            SummaryStatus.shared.failed(file, at: Date(), reason: why, transcript: target.path)
             elog("web: re-run summary exited \(status) for \(file) — \(why)")
         }
         reload()
