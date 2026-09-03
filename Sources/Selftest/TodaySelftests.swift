@@ -69,7 +69,22 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     check("today: model downloading=warn, absent=bad+settings",
           todayHealth(dl).first { $0.title == "Model" }?.level == .warn
               && todayHealth(absent).first { $0.title == "Model" }?.level == .bad
-              && todayHealth(absent).first { $0.title == "Model" }?.action == .openSettings(pane: "Model"))
+              && todayHealth(absent).first { $0.title == "Model" }?.action == .openSettings(pane: "Transcription"))
+    // pane 이름이 실제 창의 pane과 맞아야 버튼이 "그 설정"으로 간다. 전에는 창이 pane을 통째로
+    // 버려서 whisper 줄과 요약 줄의 "Settings…"가 같은 곳(마지막에 보던 pane)으로 갔고, 이름은
+    // 셋 다 실제 pane 제목과 하나도 안 맞았다 — 고쳐도 안 맞으면 도로 아무 데나 열린다.
+    do {
+        var every = ok
+        every.modelReady = false; every.whisperResolved = false; every.runnerResolved = false
+        every.summary = .idle
+        let asked = Set(todayHealth(every).compactMap { r -> String? in
+            if case .openSettings(let pane) = r.action { return pane }
+            return nil
+        })
+        let real = Set(SettingsWindowController.paneTitlesForTest)
+        check("today: 상태 줄이 부르는 Settings pane은 실제로 있는 pane이다",
+              !asked.isEmpty && asked.isSubset(of: real))
+    }
 
     // Summary FAILED surfaces the runner's own reason + a Retry (the silent-post-process incident).
     var failed = ok

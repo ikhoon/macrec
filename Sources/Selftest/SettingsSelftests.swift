@@ -316,6 +316,19 @@ func settingsSelftests(_ check: (String, Bool) -> Void) {
         check("settings: the \"add the API key\" caption tracks the credential store, not launch time",
               asking > 0 && stillAsking == asking - 1)
     }
+    // 상태 화면의 "Settings…"는 그 설정이 사는 pane으로 가야 한다. 창이 pane을 통째로 버려서
+    // whisper 줄과 요약 줄이 같은 곳(마지막에 보던 pane)으로 갔다 — 이름만 고치면 도로 아무 데나
+    // 열리므로, 실제로 그 pane이 화면에 올라왔는지를 본다.
+    do {
+        sw.selectPane(titled: "Summaries")
+        let landed = sw.shownPaneTitleForTest
+        sw.selectPane(titled: "Live Captions")
+        let landed2 = sw.shownPaneTitleForTest
+        sw.selectPane(titled: "존재하지 않는 pane")     // 모르는 이름은 아무 데도 안 간다
+        let unchanged = sw.shownPaneTitleForTest
+        check("settings: 이름으로 pane을 지목하면 실제로 그 pane이 올라온다",
+              landed == "Summaries" && landed2 == "Live Captions" && unchanged == "Live Captions")
+    }
     // MR_KEYCHAIN_ROUNDTRIP=1 drives the REAL Keychain against a throwaway account. It writes,
     // reads back, overwrites and deletes — proving `set` recreates the item (SecItemUpdate leaves
     // the creating process's ACL in place, which is how a credential ends up asking the wrong

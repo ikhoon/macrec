@@ -774,6 +774,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
     /// Swap the visible pane. The container hosts exactly one pane at a time (same views the old
     /// tabs held — load()/save() field wiring is untouched). The window is a FIXED size; a pane taller
     /// than it scrolls (user ask: default scroll, permanent scrollbar — no auto-resizing window).
+    /// Land on a pane by its exact title. An unknown title leaves the selection alone rather than
+    /// jumping somewhere arbitrary — a name that resolves to nothing is a bug in the caller, and the
+    /// selftest catches it; at runtime the user still gets Settings, just not moved.
+    func selectPane(titled: String) {
+        guard let i = panesForTest.firstIndex(where: { $0.title == titled }) else { return }
+        selectPane(i)
+        if let row = visiblePaneIndexes.firstIndex(of: i) {
+            sidebarList.selectRowIndexes([row], byExtendingSelection: false)
+        }
+    }
+
     private func selectPane(_ index: Int) {
         guard panesForTest.indices.contains(index) else { return }
         selectedPane = index
@@ -1418,6 +1429,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSCo
             NSApp.activate(ignoringOtherApps: true)
             a.runModal()
         }
+    }
+
+    /// The pane titles that exist. A status row's `openSettings(pane:)` must name one of these —
+    /// a name that resolves to nothing lands the user on whatever pane was last open.
+    static var paneTitlesForTest: [String] {
+        SettingsWindowController(onSave: {}).panesForTest.map(\.title)
+    }
+
+    /// Test hook: which pane is showing. Reads the CONTAINER, not the stored index — the point of the
+    /// deep link is what the user sees, and a stored index nobody laid out is not that.
+    var shownPaneTitleForTest: String? {
+        paneContainer.subviews.first.flatMap { v in panesForTest.first { $0.view === v }?.title }
     }
 
     static var engineKeysForTest: [String] { engineKeys }

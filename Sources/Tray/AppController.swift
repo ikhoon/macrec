@@ -846,8 +846,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
     }
 
-    @objc private func openSettings() {
+    @objc private func openSettings() { showSettings(pane: nil) }
+
+    /// `pane` is the exact title of the pane to land on — the status row that sent us here knows which
+    /// setting it is about, and dropping that named a window instead of a place.
+    private func showSettings(pane: String?) {
         if settingsWC == nil { settingsWC = SettingsWindowController(onSave: { [weak self] in self?.restartEngine() }) }
+        if let pane { settingsWC?.selectPane(titled: pane) }
         settingsWC?.showWindow(nil)
         settingsWC?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -914,7 +919,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             guard let self else { return }
             switch action {
             case .grantPermissions: grantPermissions()
-            case .openSettings: openSettings()
+            case .openSettings(let pane): showSettings(pane: pane)
             // 라이브러리의 "요약 다시" 칩과 똑같은 한 함수로 간다. 예전에는 flushNow()를 불러서,
             // 실패한 요약이 아니라 지금 녹음 중인 구간을 전사했다 — 버튼 글자와 하는 일이 달랐다.
             case .retrySummary(let path):

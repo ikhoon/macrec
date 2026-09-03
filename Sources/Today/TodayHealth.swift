@@ -63,6 +63,10 @@ enum CaptureTest: Equatable { case untested, captured, silent }
 enum HealthAction: Equatable {
     case none
     case grantPermissions
+    /// The Settings pane to land on, by its exact title. Naming a pane that doesn't exist is the same
+    /// defect as not naming one — `paneTitleForTest` asserts every name here resolves. The window used
+    /// to throw this away and open whatever pane was last selected, so "Settings…" on a whisper row and
+    /// on a summaries row went to the same place.
     case openSettings(pane: String)
     /// 다시 돌릴 트랜스크립트의 경로를 실어 나른다. 경로 없는 "다시 시도"는 무엇을 다시 할지
     /// 모르므로 버튼이 아니다 — 예전에는 이 행동이 실패한 요약이 아니라 지금 녹음 중인 구간을
@@ -160,11 +164,11 @@ func todayHealth(_ i: HealthInputs) -> [HealthRow] {
         rows.append(HealthRow(group: "Pipeline", title: "Model",
                               detail: healthDetail(i.modelName, i.modelDownloading ? "downloading…" : "not downloaded"),
                               level: i.modelDownloading ? .warn : .bad,
-                              action: i.modelDownloading ? .none : .openSettings(pane: "Model")))
+                              action: i.modelDownloading ? .none : .openSettings(pane: "Transcription")))
     }
     if !i.whisperResolved {
         rows.append(HealthRow(group: "Pipeline", title: "whisper-cli", detail: "Not found on PATH.",
-                              level: .bad, action: .openSettings(pane: "Transcripts")))
+                              level: .bad, action: .openSettings(pane: "Transcription")))
     }
     // The summary runner row — only meaningful when summaries are on.
     switch i.summary {
@@ -224,7 +228,7 @@ private func pipelineRunnerRow(_ i: HealthInputs, detail: String) -> HealthRow {
         ? HealthRow(group: "Pipeline", title: "Summary runner", detail: healthDetail(i.runnerName, detail),
                     level: .ok, action: .none)
         : HealthRow(group: "Pipeline", title: "Summary runner", detail: "\(i.runnerName) not found on PATH.",
-                    level: .bad, action: .openSettings(pane: "Post-processing"))
+                    level: .bad, action: .openSettings(pane: "Summaries"))
 }
 
 /// The tray menu's one-line health verdict for the menu-bar user who may never open Today — and, with
