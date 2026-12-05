@@ -40,17 +40,23 @@ func scenarioSelftests(_ check: (String, Bool) -> Void) {
         let coord = DigestCoordinator()
         var clock = date("2026-07-14 19:59:30")
         coord.now = { clock }
-        coord.run = { _, done in done(1) }   // the incident: `claude` exiting 1 ("Not logged in")
+        coord.run = { _, done in done(1, "Not logged in") }   // the incident's missing `.partial`
         while clock < date("2026-07-14 23:00:00") {   // 20:00 → 23:00 at the real tick cadence
             clock = clock.addingTimeInterval(30)
             coord.tick()
         }
         let stormSpawns = coord.spawnCount, stormNotifies = notifications
         let dayNotRetired = Pref.d.string(forKey: Pref.dailyDigestLastRun) == nil
+        let digestFailureVisible: Bool
+        if case .failed(_, _, let reason) = SummaryStatus.shared.current {
+            digestFailureVisible = reason == "Not logged in"
+        } else {
+            digestFailureVisible = false
+        }
         check("scenario S-STORM: a failing digest backs off (5 spawns by 23:00, not ~360) and notifies once",
-              stormSpawns == 5 && stormNotifies == 1 && dayNotRetired)
+              stormSpawns == 5 && stormNotifies == 1 && dayNotRetired && digestFailureVisible)
 
-        coord.run = { _, done in done(0) }   // the login gets fixed later that evening
+        coord.run = { _, done in done(0, nil) }   // the login gets fixed later that evening
         while clock < date("2026-07-14 23:45:00") {
             clock = clock.addingTimeInterval(30)
             coord.tick()
@@ -264,6 +270,95 @@ func scenarioSelftests(_ check: (String, Bool) -> Void) {
             check("scenario S-PIPELINE(h): an orphaned .m4a archive pushes the new stem to -2",
                   fm.fileExists(atPath: tDir.appendingPathComponent("2026-03/2026-03-04-2200-boundary-sync-2.md").path)
                       && (try? Data(contentsOf: orphanArchive)) == Data("old".utf8))
+        }
+        // (i) The automatic runner failure must carry the exact transcript through live sampling to
+        // Retry. A shell hook uses the same runner path but must never become retryable after a later
+        // Settings change because macrec does not know where that hook writes.
+        if let summaryFix = writeFixtureWAVs(voiced: true), let shellFix = writeFixtureWAVs(voiced: true) {
+            Pref.d.set(tDir.path, forKey: Pref.txtDir)
+            Pref.d.set("", forKey: Pref.summaryOut)
+            Pref.d.set(PostProcessMode.summary.rawValue, forKey: Pref.postProcessMode)
+            SummaryStatus.shared.resetForTest()
+            let engine = RecordingEngine(cfg: cfg(model: model.path, calendarTitles: false))
+            let summaryTarget = tDir.appendingPathComponent("2026-03/2026-03-05-2000.md")
+            engine.postProcessRunner = { _, done in
+                done(1, "fixture: not logged in")
+            }
+            engine.process(segment(summaryFix, start: date("2026-03-05 20:00:00")))
+            let summaryHealth = AppController().sampleHealthForTest()
+            let retryAction = todayHealth(summaryHealth).first { $0.title == "Summary FAILED" }?.action
+            let engineFailureVisible: Bool
+            if case .failed(let file, _, let reason) = summaryHealth.summary {
+                engineFailureVisible = file == summaryTarget.lastPathComponent
+                    && reason == "fixture: not logged in"
+            } else {
+                engineFailureVisible = false
+            }
+
+            Pref.d.set(PostProcessMode.shell.rawValue, forKey: Pref.postProcessMode)
+            Pref.d.set("false", forKey: Pref.postProcessCmd)
+            var shellDone: ((Int32, String?) -> Void)?
+            engine.postProcessRunner = { _, done in shellDone = done }
+            engine.process(segment(shellFix, start: date("2026-03-05 21:00:00")))
+            Pref.d.set(PostProcessMode.summary.rawValue, forKey: Pref.postProcessMode)
+            shellDone?(1, "shell failed before writing output")
+            let shellHealth = AppController().sampleHealthForTest()
+            let shellAction = todayHealth(shellHealth).first { $0.title == "Summary FAILED" }?.action
+            check("scenario S-PIPELINE(i): only a built-in summary failure reaches Retry with its exact transcript",
+                  engineFailureVisible
+                      && retryAction == .retrySummary(transcript: summaryTarget.path)
+                      && SummaryStatus.shared.lastFailedTranscript == nil
+                      && shellAction == HealthAction.none)
+
+            // A successful summary can trigger a second runner to title an untitled recording. Keep
+            // the transcript slot until that runner completes, or Retry can rewrite/rename the same set.
+            if let titleFix = writeFixtureWAVs(voiced: true) {
+                let titleTarget = tDir.appendingPathComponent("2026-03/2026-03-05-2200.md")
+                let titleOut = summaryOutputPath(transcriptPath: titleTarget.path, outDir: "")
+                var summaryDone: ((Int32, String?) -> Void)?
+                var titleDone: ((Int32, String) -> Void)?
+                var titleCommand: String?
+                Pref.d.set(SummaryRunner.claude.rawValue, forKey: Pref.summaryRunner)
+                engine.postProcessRunner = { _, done in
+                    try? String(repeating: "meaningful summary content ", count: 12)
+                        .write(toFile: titleOut, atomically: true, encoding: .utf8)
+                    summaryDone = done
+                }
+                engine.titleExtractionRunner = { command, done in titleCommand = command; titleDone = done }
+                engine.process(segment(titleFix, start: date("2026-03-05 22:00:00")))
+                Pref.d.set(SummaryRunner.codex.rawValue, forKey: Pref.summaryRunner)
+                summaryDone?(0, nil)
+                let heldThroughTitle = SummaryStatus.shared.isRunning(path: titleTarget.path)
+                    && !SummaryStatus.shared.tryBeginRun(path: titleTarget.path)
+                titleDone?(0, "Project kickoff")
+                let titledTranscript = titleTarget.deletingLastPathComponent()
+                    .appendingPathComponent("2026-03-05-2200-Project-kickoff.md")
+                let titledSummary = URL(fileURLWithPath: titleOut).deletingLastPathComponent()
+                    .appendingPathComponent("2026-03-05-2200-Project-kickoff-sum.md")
+                let releasedAfterTitle = !SummaryStatus.shared.isRunning(path: titleTarget.path)
+                    && SummaryStatus.shared.tryBeginRun(path: titleTarget.path)
+                let titledStatusPublished: Bool
+                if case .done(let file, _) = SummaryStatus.shared.current {
+                    titledStatusPublished = file == titledTranscript.lastPathComponent
+                } else {
+                    titledStatusPublished = false
+                }
+                let titledResultPublished = !fm.fileExists(atPath: titleTarget.path)
+                    && !fm.fileExists(atPath: titleOut)
+                    && fm.fileExists(atPath: titledTranscript.path)
+                    && fm.fileExists(atPath: titledSummary.path)
+                    && titledStatusPublished
+                    && SummaryStatus.shared.lastOutput == titledSummary.path
+                SummaryStatus.shared.endRun(path: titleTarget.path)
+                check("scenario S-PIPELINE(j): summary ownership covers title extraction",
+                      titleCommand?.contains("claude --safe-mode") == true
+                          && heldThroughTitle && releasedAfterTitle && titledResultPublished)
+            }
+            SummaryStatus.shared.resetForTest()
+            for key in [Pref.txtDir, Pref.summaryOut, Pref.postProcessMode,
+                        Pref.postProcessCmd, Pref.summaryRunner] {
+                Pref.d.removeObject(forKey: key)
+            }
         }
         Notifier.sinkForTest = nil
         try? fm.removeItem(at: scratch)

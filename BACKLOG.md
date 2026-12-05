@@ -5,6 +5,14 @@ Grouped by the `VISION.md` pillars. Checked = done/merged. Kept current as work 
 
 ## Now — in progress
 
+- [ ] **Failed-summary Retry UI.** Today and the main Status pane route the exact failed transcript to
+      Library and reuse its summary runner. Implementation, signed selftest, and UI snapshot QA are
+      complete locally; the full Tier-2 QA gate is pending.
+
+- [ ] **Disambiguate dedicated summary outputs for root/month transcripts with the same stem.** The
+      current flattened output layout can map both inputs to one `-sum.md`; define a migration-safe
+      layout before changing existing paths.
+
 - [ ] **Today dashboard follow-ups** (increment 1 shipped: capture/permissions/pipeline/output health
       with fix buttons, tray → Today… ⌘D). red→system-notification path so a closed window still warns
       ✅ (#150, #32 — debounced BAD-condition push). Dropped-metric verdict ✅ (#165 — a live mic

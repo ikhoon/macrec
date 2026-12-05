@@ -157,6 +157,18 @@ concise and specific to macrec; don't pad the file with generic advice.
    measuring a different layer. (The same review also added `s10quit` — the complement that asserts a
    deliberate Quit STAYS quit, so a regression that ignored the flag can't slip through.)
 
+19. **A button owns the action from the render that created it.** A 1 Hz refresh can rebuild a pane
+    while AppKit is still tracking the old button. If that button stores only an index into a mutable
+    current-actions array, mouse-up can run a newer row's action. Bind the resolved action to the button
+    itself, and test a retained old button after rendering a different target.
+20. **One run owns one immutable execution plan.** Mode, command, output path, and retry policy come
+    from the same preference snapshot. Re-reading them separately after a Settings save classified a
+    shell-hook failure as a built-in summary and offered Retry for an output macrec does not own.
+21. **Runner ownership spans every terminal follow-up mutation, then ends with terminal publication.**
+    Releasing an in-flight slot before title extraction finishes lets Retry rewrite files while they
+    are being renamed. After all follow-up mutations, remove ownership and publish done/failed under
+    one lock so a newer `running` state cannot be overwritten by an older completion.
+
 ## 3. CS fundamentals we hold ourselves to
 
 The bugs here have been fundamentals, not exotica: unhandled states, controls bound to nothing,

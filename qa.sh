@@ -404,24 +404,28 @@ s10quit() {
 # deployed .app in a real GUI session proves the window it renders is not blank/broken. The subcommand
 # uses fixture data (no real meeting names) and a throwaway store, so it never touches the user's state.
 s11() {
-  print -r -- "s11: library-snapshot renders every section in dark+light (installed binary, real GUI)"
+  print -r -- "s11: Library and Today snapshots render in dark+light (installed binary, real GUI)"
   local bin="/Applications/macrec.app/Contents/MacOS/macrec"
-  [[ -x "$bin" ]] || bin=".build/debug/macrec"
-  if [[ ! -x "$bin" ]]; then skip "s11: no macrec binary (package.sh --install, or swift build)"; return; fi
-  local dir="$SCRATCH/shots" out n
+  if [[ ! -x "$bin" ]]; then skip "s11: signed app is not installed at /Applications/macrec.app"; return; fi
+  local dir="$SCRATCH/shots" today="$SCRATCH/today-shots" out today_out n today_n
   out=$("$bin" library-snapshot "$dir" 2>&1)
+  today_out=$("$bin" today-snapshot "$today" 2>&1)
   # 18 shots = {dark,light} × {main, daily, live, status, search, month, month-wide, month-small,
   # summary-web}; the month grid renders at THREE window sizes (a single size hid real breakage),
   # and the summary-web shot is the W1 WKWebView surface via its async harness. A blank/missing
   # mode FAILS the subcommand (snapshotIsBlank refuses an empty PNG), so exit-0 + 18 ≡ real.
   n=$(find "$dir" -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
+  today_n=$(find "$today" -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
   if print -r -- "$out" | grep -q "library-snapshot: 18 shots" && [[ "$n" -eq 18 ]] \
+     && print -r -- "$today_out" | grep -q "today-snapshot: Retry route PASS" \
+     && print -r -- "$today_out" | grep -q "today-snapshot: 2 shot" && [[ "$today_n" -eq 2 ]] \
      && [[ -s "$dir/light/month/library.png" && -s "$dir/light/month-wide/library.png" \
         && -s "$dir/dark/month-small/library.png" \
-        && -s "$dir/light/summary/library-web.png" && -s "$dir/dark/summary/library-web.png" ]]; then
-    pass "s11: 18 non-blank Library shots (month grid at 3 sizes, summary web surface, both appearances)"
+        && -s "$dir/light/summary/library-web.png" && -s "$dir/dark/summary/library-web.png" \
+        && -s "$today/light/today.png" && -s "$today/dark/today.png" ]]; then
+    pass "s11: snapshots are non-blank and Retry opens Library through the production route"
   else
-    fail "s11: library-snapshot — $(print -r -- "$out" | tail -2 | tr '\n' ' ') (png count=$n)"
+    fail "s11: snapshots — Library: $(print -r -- "$out" | tail -2 | tr '\n' ' ') (png count=$n); Today: $(print -r -- "$today_out" | tail -2 | tr '\n' ' ') (png count=$today_n)"
   fi
 }
 

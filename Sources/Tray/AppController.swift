@@ -52,6 +52,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private var notifDenied = false               // #33: notification auth is definitively denied (alerts won't arrive)
     private var realQuitRequested = false         // tray Quit / system stop — terminate really terminates
     private var recordingActivity: NSObjectProtocol?   // #36: held for the process lifetime so macOS won't reap the idle recorder
+    var summaryRetryRouteForTest: ((URL) -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Single instance: if a copy is already running (the LaunchAgent one), just tell it to open
@@ -257,7 +258,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func refreshPostProcessRows() {
         let mode = effectivePostProcessMode(rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
                                             shellCmd: Pref.postProcessCommand)
-        let (live, lastOut) = SummaryStatus.shared.snapshot
+        let (live, lastOut, _) = SummaryStatus.shared.snapshot
         let activity: SummaryActivity = mode == .off ? .off : live
         let hm = DateFormatter(); hm.locale = Locale(identifier: "en_US_POSIX"); hm.dateFormat = "HH:mm"
         summaryLine.title = summaryMenuTitle(activity) { hm.string(from: $0) }
@@ -478,7 +479,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         t.sampleInputs = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
         t.onGrant = { [weak self] in self?.grantPermissions() }
         t.onOpenSettings = { [weak self] _ in self?.openSettings() }
-        t.onRetrySummary = { [weak self] in self?.flushNow() }
+        wireSummaryRetry(to: t)
         t.onTestCapture = { [weak self] in self?.runCaptureTest() }
         t.onShowLog = { [weak self] in self?.showLog() }
         t.onOpenNotificationSettings = {
@@ -489,6 +490,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         refreshNotifAuth()        // and the notification-auth verdict (#33)
         t.show()
     }
+
+    private func wireSummaryRetry(to window: TodayWindow) {
+        window.onRetrySummary = { [weak self] transcript in self?.retrySummary(transcript) }
+    }
+
+    private func retrySummary(_ transcript: String) {
+        let url = URL(fileURLWithPath: transcript)
+        if let route = summaryRetryRouteForTest { route(url) } else { LibraryWindow.shared.rerunSummary(transcript: url) }
+    }
+
+    func wireSummaryRetryForTest(to window: TodayWindow) { wireSummaryRetry(to: window) }
 
     /// The definitive muted-tap check: play a tone and see whether the RUNNING recorder's system
     /// level responds. Passive sampling can't tell a quiet room from a dead tap; this can. Runs off
@@ -572,9 +584,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         // resolved so a healthy setup doesn't flash red on first open.
         let tools = toolCache?.value ?? (whisper: true, runner: true)
         h.whisperResolved = tools.whisper; h.runnerResolved = tools.runner
-        h.summary = SummaryStatus.shared.snapshot.0
         let day = todayString()
         let txDir = Pref.str(Pref.txtDir, "MR_TRANSCRIPTS_DIR", NSHomeDirectory() + "/Documents/macrec/transcripts")
+        let summary = SummaryStatus.shared.snapshot
+        h.summary = summary.0
+        let postProcessMode = effectivePostProcessMode(
+            rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
+            shellCmd: Pref.postProcessCommand)
+        if let failed = summary.2, FileManager.default.fileExists(atPath: failed),
+           libraryCanIndexTranscript(path: failed, transcriptsDir: txDir) {
+            h.summaryFailedTranscript = failed
+            h.summaryRetryable = postProcessWritesSummaryFile(postProcessMode)
+        }
         let sumPref = Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT")
         let sideBySide = sumPref.isEmpty
         let sumDir = sideBySide ? txDir : sumPref
@@ -595,6 +616,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         h.now = Date()
         return h
     }
+
+    func sampleHealthForTest() -> HealthInputs { sampleHealth() }
 
     /// .md file stems (no extension) in a tree's YYYY-MM subfolder plus any root-level files —
     /// only the month that can contain today's output, so the 1 Hz sampler never walks the whole
@@ -906,20 +929,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     /// Wire the main window's Status pane to the same sample + actions the Status window uses.
     private func wireMainWindowHealth() {
         LibraryWindow.shared.healthSample = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
-        LibraryWindow.shared.onHealthAction = { [weak self] action in
-            guard let self else { return }
-            switch action {
-            case .grantPermissions: grantPermissions()
-            case .openSettings: openSettings()
-            case .retrySummary: flushNow()
-            case .testCapture: runCaptureTest()
-            case .showLog: showLog()
-            case .openNotificationSettings:
-                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.notifications")!)
-            case .none: break
-            }
+        LibraryWindow.shared.onHealthAction = { [weak self] action in self?.performHealthAction(action) }
+    }
+
+    private func performHealthAction(_ action: HealthAction) {
+        switch action {
+        case .grantPermissions: grantPermissions()
+        case .openSettings: openSettings()
+        case .retrySummary(let transcript): retrySummary(transcript)
+        case .testCapture: runCaptureTest()
+        case .showLog: showLog()
+        case .openNotificationSettings:
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.notifications")!)
+        case .none: break
         }
     }
+
+    func performHealthActionForTest(_ action: HealthAction) { performHealthAction(action) }
 
     /// Open the tray menu programmatically (when the app is clicked in /Applications).
     @objc private func openMenu() {

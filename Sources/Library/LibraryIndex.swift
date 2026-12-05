@@ -57,6 +57,18 @@ func libraryEntryToSelect(days: [LibraryDay], target: URL) -> (url: URL, kind: L
     return nil
 }
 
+/// Whether the configured Library scan can index this transcript: a parseable Markdown file at the
+/// transcript root or one immediate month subdirectory. Pure mirror of scanLibrary's traversal.
+func libraryCanIndexTranscript(path: String, transcriptsDir: String) -> Bool {
+    let target = URL(fileURLWithPath: path).standardizedFileURL
+    let root = URL(fileURLWithPath: (transcriptsDir as NSString).expandingTildeInPath).standardizedFileURL
+    let stem = target.deletingPathExtension().lastPathComponent
+    guard target.pathExtension.lowercased() == "md", !stem.hasSuffix("-sum"),
+          parseLibraryStem(stem) != nil else { return false }
+    let parent = target.deletingLastPathComponent()
+    return parent.path == root.path || parent.deletingLastPathComponent().path == root.path
+}
+
 /// Parse a library file STEM — "YYYY-MM-DD-HHMM[-title]" or the digest's bare "YYYY-MM-DD".
 /// Hyphens in the title read as spaces for display. Returns nil for stems without a leading date
 /// (stray files must never crash the scan — they are simply not library entries).

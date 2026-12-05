@@ -19,7 +19,7 @@ final class TodayWindow: NSObject, NSWindowDelegate {
     var sampleInputs: (() -> HealthInputs)?
     var onGrant: (() -> Void)?
     var onOpenSettings: ((String) -> Void)?
-    var onRetrySummary: (() -> Void)?
+    var onRetrySummary: ((String) -> Void)?
     var onTestCapture: (() -> Void)?
     var onShowLog: (() -> Void)?
     var onOpenNotificationSettings: (() -> Void)?
@@ -145,42 +145,24 @@ final class TodayWindow: NSObject, NSWindowDelegate {
     }
 
     private func rowView(_ row: HealthRow) -> NSView {
-        let a = actionButton(row.action)
-        return makeHealthRowView(row, actionTitle: a?.0, target: a == nil ? nil : self, action: a?.1)
+        let title = healthActionTitle(row.action)
+        return makeHealthRowView(row, actionTitle: title, target: title == nil ? nil : self,
+                                 action: title == nil ? nil : #selector(doAction(_:)), healthAction: row.action)
     }
 
-    private func actionButton(_ action: HealthAction) -> (String, Selector)? {
-        // Titles come from the SHARED mapping (healthActionTitle) so this window and the main
-        // window's Status pane can never label the same action differently; only selectors differ.
-        let sel: Selector?
-        switch action {
-        case .none: sel = nil
-        case .grantPermissions: sel = #selector(doGrant)
-        case .openSettings: sel = #selector(doSettings)
-        case .retrySummary: sel = #selector(doRetry)
-        case .testCapture: sel = #selector(doTest)
-        case .showLog: sel = #selector(doShowLog)
-        case .openNotificationSettings: sel = #selector(doNotifSettings)
+    /// Dispatch the exact action that produced this button. Re-sampling here can target a newer row
+    /// than the one the user clicked when health changes between the 1 Hz renders.
+    @objc private func doAction(_ sender: HealthActionButton) {
+        switch sender.healthAction {
+        case .none: break
+        case .grantPermissions: onGrant?()
+        case .openSettings(let pane): onOpenSettings?(pane)
+        case .retrySummary(let transcript): onRetrySummary?(transcript)
+        case .testCapture: onTestCapture?()
+        case .showLog: onShowLog?()
+        case .openNotificationSettings: onOpenNotificationSettings?()
         }
-        guard let sel, let title = healthActionTitle(action) else { return nil }
-        return (title, sel)
     }
-
-    // The action row is stashed so the @objc handlers know which pane/target to hit.
-    private var lastRows: [HealthRow] { fixtureRows ?? sampleInputs.map { todayHealth($0()) } ?? [] }
-
-    @objc private func doGrant() { onGrant?() }
-    @objc private func doSettings() {
-        let pane = lastRows.compactMap { r -> String? in
-            if case .openSettings(let p) = r.action { return p }; return nil
-        }.first
-        onOpenSettings?(pane ?? "General")
-    }
-
-    @objc private func doRetry() { onRetrySummary?() }
-    @objc private func doTest() { onTestCapture?() }
-    @objc private func doShowLog() { onShowLog?() }
-    @objc private func doNotifSettings() { onOpenNotificationSettings?() }
 
     private static func color(_ level: HealthLevel) -> NSColor { healthLevelColor(level) }
 
@@ -208,6 +190,25 @@ final class TodayWindow: NSObject, NSWindowDelegate {
             return buttons(row).first
         }
         return nil
+    }
+
+    func clickActionForTest(rowTitle: String) -> Bool {
+        guard let action = actionButtonForTest(rowTitle: rowTitle) else { return false }
+        action.performClick(nil)
+        return true
+    }
+
+    func actionButtonForTest(rowTitle: String) -> NSButton? {
+        func labels(_ v: NSView) -> [String] {
+            ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(labels)
+        }
+        func button(_ v: NSView) -> NSButton? {
+            if let b = v as? NSButton { return b }
+            return v.subviews.lazy.compactMap(button).first
+        }
+        guard let row = stack.arrangedSubviews.first(where: { labels($0).contains(rowTitle) }),
+              let action = button(row) else { return nil }
+        return action
     }
 
     /// AUTOMATED LAYOUT GUARD (selftest): any control collapsed to ~zero. Runs at the min window

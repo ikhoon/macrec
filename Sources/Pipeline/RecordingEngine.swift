@@ -30,6 +30,12 @@ final class RecordingEngine {
     var onTranscriptURL: ((URL) -> Void)?        // path of the saved transcript file — notification click → open file
     var onSegmentResult: ((String) -> Void)?      // (message) — notify even when dropped for no speech
     var micGrantedProbe: () -> Bool = { micAuthorized() }   // injectable: the selftest bundle has no TCC grant
+    var postProcessRunner: (String, @escaping (Int32, String?) -> Void) -> Void = {
+        runPostProcessCommandWithFailure($0, completion: $1)
+    }
+    var titleExtractionRunner: (String, @escaping (Int32, String) -> Void) -> Void = {
+        runCommandCapturingOutput($0, completion: $1)
+    }
 
     init(cfg: EngineConfig) {
         self.cfg = cfg
@@ -416,28 +422,33 @@ final class RecordingEngine {
             let url = try writeTranscript(seg: seg, text: text, mixed: mixed, event: meeting)
             onTranscriptURL?(url)
             onTranscriptSaved?("Saved: \(url.lastPathComponent)")
-            if let cmd = postProcessInvocationFromPrefs(transcriptPath: url.path) {
+            if let plan = postProcessPlanFromPrefs(transcriptPath: url.path) {
+                guard SummaryStatus.shared.tryBeginRun(path: url.path) else {
+                    elog("engine: post-process already running for \(url.lastPathComponent) — skipping duplicate")
+                    return
+                }
                 let file = url.lastPathComponent
-                SummaryStatus.shared.started(file)
-                SummaryStatus.shared.beginRun(path: url.path)   // the Library's Re-run must not race this
-                let mode = effectivePostProcessMode(rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
-                                                    shellCmd: Pref.postProcessCommand)
-                // A shell hook writes nowhere we know, so there is no file to reveal and no partial to reap.
-                let out = postProcessWritesSummaryFile(mode)
-                    ? summaryOutputPath(transcriptPath: url.path, outDir: Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT"))
-                    : nil
-                runPostProcessCommand(cmd) { [weak self] status in
-                    SummaryStatus.shared.endRun(path: url.path)
+                SummaryStatus.shared.started(file, path: url.path)
+                postProcessRunner(plan.command) { [weak self] status, processOutput in
                     guard status != 0 else {
-                        SummaryStatus.shared.finished(file, at: Date(), output: out)
-                        self?.extractTitleIfUntitled(transcript: url, summaryOut: out)
+                        guard let self else {
+                            SummaryStatus.shared.finishedRun(path: url.path, file: file, at: Date(), output: plan.output)
+                            return
+                        }
+                        self.extractTitleIfUntitled(transcript: url, summaryOut: plan.output,
+                                                    runner: plan.runner) { finalFile, finalOutput in
+                            SummaryStatus.shared.finishedRun(path: url.path, file: finalFile,
+                                                             at: Date(), output: finalOutput)
+                        }
                         return
                     }
-                    let why = out.flatMap { reapFailedPostProcess(outPath: $0) }
-                    SummaryStatus.shared.failed(file, at: Date(), reason: why)
-                    elog("engine: post-process exited \(status) for \(file)" + (why.map { " — \($0)" } ?? ""))
+                    let why = postProcessFailureReason(outPath: plan.output, processOutput: processOutput,
+                                                       status: status)
+                    SummaryStatus.shared.failedRun(path: url.path, file: file, at: Date(), reason: why,
+                                                   transcript: plan.mode == .summary ? url.path : nil)
+                    elog("engine: post-process exited \(status) for \(file) — \(why)")
                     Notifier.push(title: "Summary failed",
-                                  body: why ?? "The summary command exited with code \(status) — check Settings › Summaries.")
+                                  body: why)
                 }
             }
         } catch { elog("engine: writeTranscript: \(error)") }
@@ -509,31 +520,37 @@ final class RecordingEngine {
     /// extra call, then the whole set (transcript + summary + kept audio) renames to the titled
     /// stem. Best-effort — any failure leaves the untitled names in place; the pure layers
     /// (clean/plan/apply) are selftested, only the runner call itself is not.
-    private func extractTitleIfUntitled(transcript: URL, summaryOut: String?) {
-        guard let summaryOut, FileManager.default.fileExists(atPath: summaryOut) else { return }
+    private func extractTitleIfUntitled(transcript: URL, summaryOut: String?, runner: SummaryRunner,
+                                        completion: @escaping (String, String?) -> Void) {
+        let originalFile = transcript.lastPathComponent
+        let audioDir = cfg.audioDir.path
+        guard let summaryOut, FileManager.default.fileExists(atPath: summaryOut) else {
+            completion(originalFile, summaryOut); return
+        }
         let stem = transcript.deletingPathExtension().lastPathComponent
-        guard isUntitledStem(stem) else { return }
+        guard isUntitledStem(stem) else { completion(originalFile, summaryOut); return }
         // A near-empty summary has nothing to name (a manual flush of a silent segment produced a
         // garbage English title in production) — the runner also answers NONE, but don't even ask.
         let bytes = ((try? FileManager.default.attributesOfItem(atPath: summaryOut))?[.size] as? Int) ?? 0
         guard bytes >= 200 else {
             elog("title: summary too small (\(bytes) B) — leaving \(stem) untitled")
-            return
+            completion(originalFile, summaryOut); return
         }
-        let runner = SummaryRunner(rawValue: Pref.explicit(Pref.summaryRunner, "MR_SUMMARY_RUNNER")) ?? .claude
         let cmd = titleExtractionInvocation(runner: runner, summaryPath: summaryOut)
-        runCommandCapturingOutput(cmd) { [weak self] status, raw in
+        titleExtractionRunner(cmd) { [weak self] status, raw in
             guard status == 0, let title = cleanExtractedTitle(raw) else {
                 elog("title: extraction skipped for \(stem) (exit \(status), reply \(String(raw.prefix(80))))")
-                return
+                completion(originalFile, summaryOut); return
             }
             guard let renamed = applyExtractedTitle(transcriptPath: transcript.path,
                                                     summaryPath: summaryOut,
-                                                    audioDir: self?.cfg.audioDir.path,
-                                                    title: title) else { return }
+                                                    audioDir: audioDir,
+                                                    title: title) else {
+                completion(originalFile, summaryOut); return
+            }
             let newName = (renamed.transcript as NSString).lastPathComponent
-            SummaryStatus.shared.finished(newName, at: Date(), output: renamed.summary)
             self?.onTranscriptSaved?("Titled: \(newName)")
+            completion(newName, renamed.summary)
         }
     }
 

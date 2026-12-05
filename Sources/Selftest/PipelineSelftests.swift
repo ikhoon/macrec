@@ -138,10 +138,31 @@ func pipelineSelftests(_ check: (String, Bool) -> Void) {
     let badPath = tmp.appendingPathComponent("bad.md").path
     try? Data([0xFF, 0xFE, 0x0A] + Array("boom".utf8)).write(to: URL(fileURLWithPath: badPath + ".partial"))
     let badOK = reapFailedPostProcess(outPath: badPath) != nil   // lossy decode, not a crash or nil
-    try? FileManager.default.removeItem(at: tmp)
     check("summary: a failed runner's reason is read back from its .partial, which is then removed",
           reason == "Not logged in · Please run /login" && orphanGone && noReason == nil
-          && skipsBlanks && emptyIsNil && emptyGone && hugeOK && badOK)
+              && skipsBlanks && emptyIsNil && emptyGone && hugeOK && badOK)
+    let pipeReason = postProcessFailureReason(outPath: nil,
+                                              processOutput: "\ncommand not found: runner\nmore", status: 127)
+    let fallbackReason = postProcessFailureReason(outPath: nil, processOutput: "  \n", status: 9)
+    let promotePath = tmp.appendingPathComponent("promotion-failure.md").path
+    try? "# generated summary".write(toFile: promotePath + ".partial", atomically: true, encoding: .utf8)
+    try? "# staged summary".write(toFile: promotePath + ".partial2", atomically: true, encoding: .utf8)
+    let promoteReason = postProcessFailureReason(
+        outPath: promotePath, processOutput: "mv: permission denied", status: 1)
+    let promotionTempsGone = !FileManager.default.fileExists(atPath: promotePath + ".partial")
+        && !FileManager.default.fileExists(atPath: promotePath + ".partial2")
+    let failureSem = DispatchSemaphore(value: 0)
+    var capturedFailure: (Int32, String?)?
+    runPostProcessCommandWithFailure("printf 'runner stderr detail\\n' >&2; exit 7") { status, output in
+        capturedFailure = (status, output)
+        failureSem.signal()
+    }
+    _ = failureSem.wait(timeout: .now() + 5)
+    check("summary: stderr survives the runner boundary and becomes visible failure feedback",
+          pipeReason == "command not found: runner" && fallbackReason == "exit 9"
+              && promoteReason == "mv: permission denied" && promotionTempsGone
+              && capturedFailure?.0 == 7 && capturedFailure?.1 == "runner stderr detail")
+    try? FileManager.default.removeItem(at: tmp)
     // The marker used to be stamped BEFORE the run. A login error at 20:00 then marked the day
     // done, and the digest never retried — exactly what happened on 2026-07-09 and 07-10.
     check("digest: only a run that wrote a file (or can never succeed today) retires the day",
@@ -192,11 +213,86 @@ func pipelineSelftests(_ check: (String, Bool) -> Void) {
     // The row reads BOTH halves under one lock. Reading them separately let a failure land between
     // the two, so the row offered to reveal a file for the run that had just failed.
     SummaryStatus.shared.failed("b.md", at: stamp, reason: "boom")
-    let (act, out) = SummaryStatus.shared.snapshot
+    let (act, out, target) = SummaryStatus.shared.snapshot
     check("tray: a failure carries its reason all the way to the row's click",
           summaryRowAction(act, lastOutput: out) == .explain("b.md", "boom")
           && out == "/s/a.md"                       // a stale success path is still remembered…
+          && target == nil
           && summaryRowAction(act, lastOutput: out) != .reveal("/s/a.md"))   // …but never offered
+    SummaryStatus.shared.failed("c.md", at: stamp, reason: "boom", transcript: "/tx/c.md")
+    let failedTarget = SummaryStatus.shared.lastFailedTranscript
+    SummaryStatus.shared.started("d.md")
+    check("summary: a failure keeps its retry target until another run starts",
+          failedTarget == "/tx/c.md" && SummaryStatus.shared.lastFailedTranscript == nil)
+    let contenders = 16
+    let claimQueue = DispatchQueue(label: "macrec.selftest.summary-claims", attributes: .concurrent)
+    let allRoundsAtomic = (0 ..< 32).allSatisfy { round in
+        let claimPath = "/tx/race-\(round).md"
+        let startClaims = DispatchSemaphore(value: 0)
+        let claimsDone = DispatchGroup()
+        let winners = NSLockedBox(0)
+        for _ in 0 ..< contenders {
+            claimsDone.enter()
+            claimQueue.async {
+                startClaims.wait()
+                if SummaryStatus.shared.tryBeginRun(path: claimPath) {
+                    winners.withLock { $0 += 1 }
+                }
+                claimsDone.leave()
+            }
+        }
+        for _ in 0 ..< contenders { startClaims.signal() }
+        claimsDone.wait()
+        let winnerCount = winners.withLock { $0 }
+        SummaryStatus.shared.endRun(path: claimPath)
+        return winnerCount == 1
+    }
+    let reclaimed = SummaryStatus.shared.tryBeginRun(path: "/tx/race-0.md")
+    SummaryStatus.shared.endRun(path: "/tx/race-0.md")
+    check("summary: claiming a transcript runner slot rejects a concurrent duplicate",
+          allRoundsAtomic && reclaimed)
+    SummaryStatus.shared.resetForTest()
+    let olderPath = "/tx/older.md", newerPath = "/tx/newer.md"
+    _ = SummaryStatus.shared.tryBeginRun(path: olderPath)
+    SummaryStatus.shared.started("older.md", path: olderPath)
+    _ = SummaryStatus.shared.tryBeginRun(path: newerPath)
+    SummaryStatus.shared.started("newer.md", path: newerPath)
+    SummaryStatus.shared.finishedRun(path: olderPath, file: "older.md", at: stamp, output: "/s/older.md")
+    let newerStillVisible = SummaryStatus.shared.current == .running("newer.md")
+        && !SummaryStatus.shared.isRunning(path: olderPath)
+        && SummaryStatus.shared.isRunning(path: newerPath)
+    SummaryStatus.shared.failedRun(path: newerPath, file: "newer.md", at: stamp,
+                                   reason: "newer failed", transcript: newerPath)
+    check("summary: an older transcript completion cannot overwrite the newer visible run",
+          newerStillVisible
+              && SummaryStatus.shared.current == .failed("newer.md", stamp, reason: "newer failed"))
+
+    SummaryStatus.shared.resetForTest()
+    let terminalPath = "/tx/terminal.md"
+    _ = SummaryStatus.shared.tryBeginRun(path: terminalPath)
+    SummaryStatus.shared.started("terminal.md", path: terminalPath)
+    let contenderStarted = DispatchSemaphore(value: 0)
+    let contenderFinished = DispatchSemaphore(value: 0)
+    let contenderWon = NSLockedBox(false)
+    SummaryStatus.shared.terminalTransitionProbeForTest = {
+        claimQueue.async {
+            contenderStarted.signal()
+            let won = SummaryStatus.shared.tryBeginRun(path: terminalPath)
+            contenderWon.withLock { $0 = won }
+            if won { SummaryStatus.shared.started("retry.md", path: terminalPath) }
+            contenderFinished.signal()
+        }
+        _ = contenderStarted.wait(timeout: .now() + 1)
+        _ = contenderFinished.wait(timeout: .now() + 0.05)
+    }
+    SummaryStatus.shared.finishedRun(path: terminalPath, file: "terminal.md", at: stamp,
+                                     output: "/s/terminal.md")
+    SummaryStatus.shared.terminalTransitionProbeForTest = nil
+    _ = contenderFinished.wait(timeout: .now() + 1)
+    check("summary: terminal publication and ownership release are one transition",
+          contenderWon.withLock { $0 }
+              && SummaryStatus.shared.current == .running("retry.md"))
+    SummaryStatus.shared.endRun(path: terminalPath)
     SummaryStatus.shared.resetForTest()
     // The row is a control, and a control wired to nothing looks perfect until you click it.
     check("tray: the summary row's reveal action is implemented",

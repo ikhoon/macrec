@@ -240,6 +240,10 @@ func runLibrarySnapshotSubcommand(_ args: [String]) -> Never {
         fix.recording = true; fix.micLevel = 0.4; fix.sysLevel = 0.3
         fix.modelReady = true; fix.modelName = "large-v3"; fix.whisperResolved = true
         fix.runnerResolved = true; fix.runnerName = "claude"
+        fix.summary = .failed("library-fixture.md", Date(timeIntervalSince1970: 1_700_000_000),
+                              reason: "Not logged in")
+        fix.summaryFailedTranscript = "/tmp/library-fixture.md"
+        fix.summaryRetryable = true   // the Status shot must show the same real Retry control as Today
         LibraryWindow.shared.healthSample = { fix }
         LibraryWindow.shared.switchSectionForTest(.status)
         let status = LibraryWindow.shared.snapshot(to: dir.appendingPathComponent(mode).appendingPathComponent("status"))
@@ -309,6 +313,20 @@ func runTodaySnapshotSubcommand(_ args: [String]) -> Never {
     i.modelReady = true; i.modelName = "large-v3"; i.whisperResolved = true
     i.runnerResolved = true; i.runnerName = "claude"
     i.summary = .failed("2026-07-19-1400.md", i.now, reason: "Not logged in")   // one bad + Retry
+    let retryRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("macrec-today-retry-\(UUID().uuidString)")
+    let retryMonth = retryRoot.appendingPathComponent("2026-07", isDirectory: true)
+    let retryTranscript = retryMonth.appendingPathComponent("2026-07-19-1400-snapshot-transcript.md")
+    do {
+        try FileManager.default.createDirectory(at: retryMonth, withIntermediateDirectories: true)
+        try "# transcript\n\n[14:00:00] Me: project kickoff".write(
+            to: retryTranscript, atomically: true, encoding: .utf8)
+    } catch {
+        print("today-snapshot: FAILED (could not create retry fixture)")
+        exit(1)
+    }
+    i.summaryFailedTranscript = retryTranscript.path
+    i.summaryRetryable = true
     i.transcriptsToday = 3; i.summariesToday = 2
     i.digestEnabled = true; i.digestTime = "20:00"
     i.notificationsDenied = true   // #33: exercise the "Notifications off" warn row + its Settings… button
@@ -317,13 +335,59 @@ func runTodaySnapshotSubcommand(_ args: [String]) -> Never {
     TodayWindow.shared.loadFixtureForTest(todayHealth(i))
     // BOTH appearances; a missing mode FAILS rather than passing on partial output.
     var files: [URL] = []
+    var missingMode: String?
     for (mode, name) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
         NSApp.appearance = NSAppearance(named: name)
         let shots = TodayWindow.shared.snapshot(to: dir.appendingPathComponent(mode))
-        if shots.isEmpty { print("today-snapshot: FAILED (\(mode) shot missing)"); exit(1) }
+        if shots.isEmpty { missingMode = mode; break }
         files += shots
     }
+    if let missingMode {
+        try? FileManager.default.removeItem(at: retryRoot)
+        print("today-snapshot: FAILED (\(missingMode) shot missing)")
+        exit(1)
+    }
+
+    // Drive the installed app's production route: click the real Retry control, show Library,
+    // select the transcript from a real scan, and start the existing runner. Only the child command
+    // is injected, so the test never calls an agent CLI or depends on a machine credential.
+    Pref.d.set(retryRoot.path, forKey: Pref.txtDir)
+    Pref.d.set(PostProcessMode.summary.rawValue, forKey: Pref.postProcessMode)
+    Pref.d.set("", forKey: Pref.summaryOut)
+    let retryOutput = URL(fileURLWithPath: summaryOutputPath(transcriptPath: retryTranscript.path, outDir: ""))
+    let library = LibraryWindow.shared
+    var retryCompletion: ((Int32, String?) -> Void)?
+    library.runCommandForTest = { _, done in retryCompletion = done }
+    let controller = AppController()
+    controller.wireSummaryRetryForTest(to: TodayWindow.shared)
+    let clicked = TodayWindow.shared.clickActionForTest(rowTitle: "Summary FAILED")
+    let routeVisible = library.windowVisibleForTest
+    let routeSection = library.section
+    let routeSelection = library.selectedURLForTest
+    let routeSpinning = library.rerunSpinningForTest
+    let routeSelectedTarget = routeSelection?.standardizedFileURL.path == retryTranscript.standardizedFileURL.path
+    let routeStarted = clicked && routeVisible && routeSection == .library
+        && routeSelectedTarget && routeSpinning && retryCompletion != nil
+    try? "# summary\n\nDecision: proceed".write(to: retryOutput, atomically: true, encoding: .utf8)
+    retryCompletion?(0, nil)
+    let retryDeadline = Date().addingTimeInterval(2)
+    while library.rerunSpinningForTest, Date() < retryDeadline {
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    let routeFinished = !library.rerunSpinningForTest
+        && library.selectedURLForTest?.standardizedFileURL.path == retryTranscript.standardizedFileURL.path
+    library.runCommandForTest = nil
+    library.resetWindowForTest()
+    SummaryStatus.shared.resetForTest()
+    try? FileManager.default.removeItem(at: retryRoot)
+    guard routeStarted, routeFinished else {
+        print("today-snapshot: FAILED (Retry route: clicked=\(clicked), visible=\(routeVisible), "
+            + "section=\(routeSection), selected=\(routeSelection?.path ?? "nil"), "
+            + "spinning=\(routeSpinning), completion=\(retryCompletion != nil), finished=\(routeFinished))")
+        exit(1)
+    }
     for f in files { print(f.path) }
+    print("today-snapshot: Retry route PASS")
     print(files.isEmpty ? "today-snapshot: FAILED (nothing rendered)" : "today-snapshot: \(files.count) shot → \(dir.path)")
     exit(files.isEmpty ? 1 : 0)
 }

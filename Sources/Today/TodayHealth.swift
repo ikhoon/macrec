@@ -28,6 +28,8 @@ struct HealthInputs {
     var runnerResolved = false
     var runnerName = ""
     var summary: SummaryActivity = .off
+    var summaryFailedTranscript = ""
+    var summaryRetryable = false
     var transcriptsToday = 0
     var summariesToday = 0
     var digestEnabled = false
@@ -61,7 +63,7 @@ enum HealthAction: Equatable {
     case none
     case grantPermissions
     case openSettings(pane: String)
-    case retrySummary
+    case retrySummary(transcript: String)
     case testCapture
     case showLog                    // open the app log (where the #27 "was DOWN" detail lives)
     case openNotificationSettings   // System Settings > Notifications (alerts are off)
@@ -174,7 +176,9 @@ func todayHealth(_ i: HealthInputs) -> [HealthRow] {
                               level: .ok, action: .none))
     case .failed(let f, _, let reason):
         rows.append(HealthRow(group: "Pipeline", title: "Summary FAILED",
-                              detail: "\(f) — \(reason ?? "unknown reason")", level: .bad, action: .retrySummary,
+                              detail: "\(f) — \(reason ?? "unknown reason")", level: .bad,
+                              action: !i.summaryRetryable || i.summaryFailedTranscript.isEmpty
+                                  ? .none : .retrySummary(transcript: i.summaryFailedTranscript),
                               suppressBackgroundAlert: true))   // the pipeline already pushes its own "Summary failed"
     }
 
