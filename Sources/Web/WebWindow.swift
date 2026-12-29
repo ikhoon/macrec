@@ -418,56 +418,47 @@ extension WebWindow {
         docTabState(hasSummary: e.summaryURL != nil, chosen: state.docTab, preferred: opt("webDocOpen"))
     }
 
-    /// 이 회의의 요약 슬롯. 무엇이 보일지는 순수 함수가 정한다 — 눌러도 요약이 안 나올 상황에서는
-    /// 버튼 자체가 없다. 그리기 직전에 다시 판단한다: 설정이 바뀌었을 수도 있고, 엔진이 같은 파일을
-    /// 이미 돌리고 있을 수도 있다.
     private func summarySlot(for e: LibraryEntry) -> LibrarySummarySlot {
-        let mode = effectivePostProcessMode(
-            rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
-            shellCmd: Pref.postProcessCommand)
+        let plan = postProcessPlanFromPrefs(transcriptPath: e.url.path)
         let engineBusy = SummaryStatus.shared.isRunning(path: e.url.path)
         let phase: LibraryRerunPhase = engineBusy ? .running : (rerunPhase[e.url] ?? .idle)
         return librarySummarySlot(kind: e.kind,
-                                  hasInvocation: postProcessInvocationFromPrefs(transcriptPath: e.url.path) != nil,
-                                  writesSummaryFile: postProcessWritesSummaryFile(mode),
+                                  hasInvocation: plan != nil,
+                                  writesSummaryFile: plan.map { postProcessWritesSummaryFile($0.mode) } ?? false,
                                   hasSummary: e.summaryURL != nil, phase: phase)
     }
 
-    /// 상태 화면의 "다시 시도"가 오는 길. 라이브러리의 칩과 똑같은 한 함수를 지난다 — 두 버튼이
-    /// 각자 요약을 돌리면 같은 파일에 동시에 붙을 수 있고, 무엇이 눌리는지도 갈라진다.
-    /// 그 회의가 목록에 없으면(지워졌다) 아무 일도 하지 않는다.
     func rerunSummary(transcript: URL) {
         guard let hit = libraryEntryToSelect(days: scanForWindow(), target: transcript) else { return }
         rerunSummary(rowKey: WebChrome.rowKey(day: hit.day, index: hit.index))
     }
 
-    /// 요약을 (다시) 돌린다. 누를 수 있는 상태인지는 그릴 때와 같은 함수가 답한다 — 화면이 낡아
-    /// 옛 주소가 도착해도 여기서 다시 막힌다.
     private func rerunSummary(rowKey: String) {
         guard let e = entryByKey(rowKey), summarySlot(for: e).buttonTitle != nil,
-              let cmd = postProcessInvocationFromPrefs(transcriptPath: e.url.path),
+              let plan = postProcessPlanFromPrefs(transcriptPath: e.url.path),
+              let out = plan.output,
               let run = runSummaryCommand else { return }
         let target = e.url, file = target.lastPathComponent
-        let out = summaryOutputPath(transcriptPath: target.path,
-                                    outDir: Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT"))
+        guard SummaryStatus.shared.tryBeginRun(path: target.path) else {
+            reload(); return
+        }
         rerunPhase[target] = .running
-        SummaryStatus.shared.started(file)      // 트레이 줄도 자동 실행과 똑같이 이 실행을 비춘다
-        SummaryStatus.shared.beginRun(path: target.path)
+        SummaryStatus.shared.started(file, path: target.path)
         reload()
-        run(cmd) { [weak self] status in
+        run(plan.command) { [weak self] status in
             DispatchQueue.main.async { self?.rerunFinished(target: target, file: file, out: out, status: status) }
         }
     }
 
     private func rerunFinished(target: URL, file: String, out: String, status: Int32) {
-        SummaryStatus.shared.endRun(path: target.path)
         if status == 0 {
-            rerunPhase[target] = nil            // 결과는 파일이 말한다 — 상태를 들고 있을 이유가 없다
-            SummaryStatus.shared.finished(file, at: Date(), output: out)
+            rerunPhase[target] = nil
+            SummaryStatus.shared.finishedRun(path: target.path, file: file, at: Date(), output: out)
         } else {
-            let why = reapFailedPostProcess(outPath: out) ?? "exit \(status)"
+            let why = postProcessFailureReason(outPath: out, processOutput: nil, status: status)
             rerunPhase[target] = .failed(why)
-            SummaryStatus.shared.failed(file, at: Date(), reason: why, transcript: target.path)
+            SummaryStatus.shared.failedRun(path: target.path, file: file, at: Date(), reason: why,
+                                           transcript: target.path)
             elog("web: re-run summary exited \(status) for \(file) — \(why)")
         }
         reload()

@@ -52,6 +52,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private var notifDenied = false               // #33: notification auth is definitively denied (alerts won't arrive)
     private var realQuitRequested = false         // tray Quit / system stop — terminate really terminates
     private var recordingActivity: NSObjectProtocol?   // #36: held for the process lifetime so macOS won't reap the idle recorder
+    var summaryRetryRouteForTest: ((URL) -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Single instance: if a copy is already running (the LaunchAgent one), just tell it to open
@@ -257,7 +258,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func refreshPostProcessRows() {
         let mode = effectivePostProcessMode(rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
                                             shellCmd: Pref.postProcessCommand)
-        let (live, lastOut) = SummaryStatus.shared.snapshot
+        let (live, lastOut, _) = SummaryStatus.shared.snapshot
         let activity: SummaryActivity = mode == .off ? .off : live
         let hm = DateFormatter(); hm.locale = Locale(identifier: "en_US_POSIX"); hm.dateFormat = "HH:mm"
         summaryLine.title = summaryMenuTitle(activity) { hm.string(from: $0) }
@@ -476,10 +477,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     @objc private func openLibrary() { WebWindow.shared.show(section: "library") }
 
     @objc private func openToday() {
-        // 상태 화면은 웹 창의 것이다. 예전에는 같은 줄들을 AppKit 창이 한 벌 더 그렸고, 두 화면이
-        // 같은 것을 말하면 한쪽만 고쳐지는 날이 온다.
-        refreshToolCacheAsync()   // 첫 렌더 전에 캐시를 데운다
-        refreshNotifAuth()        // 알림 권한 판정(#33)도
+        refreshToolCacheAsync()
+        refreshNotifAuth()
         WebWindow.shared.show(section: "status")
     }
 
@@ -565,16 +564,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         // resolved so a healthy setup doesn't flash red on first open.
         let tools = toolCache?.value ?? (whisper: true, runner: true)
         h.whisperResolved = tools.whisper; h.runnerResolved = tools.runner
-        // 후처리가 꺼져 있으면 파이프라인 줄도 없다. 트레이 메뉴는 이 접기를 하고 있었는데 상태
-        // 화면은 안 해서, 요약을 꺼 둔 사람에게 "Summary runner not found on PATH"가 빨간 줄로
-        // 떴다 — 끄기로 한 기능에 대해 고장 났다고 말하는 화면이다.
         let ppMode = effectivePostProcessMode(rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
                                               shellCmd: Pref.postProcessCommand)
-        h.now = Date()   // 이 샘플 전체가 이 한 시각을 쓴다 — 백로그 창도 여기서 나온다
-        h.summary = ppMode == .off ? .off : SummaryStatus.shared.snapshot.0
-        h.summaryFailedTranscript = SummaryStatus.shared.lastFailedTranscript ?? ""
+        h.now = Date()
         let day = todayString()
         let txDir = Pref.str(Pref.txtDir, "MR_TRANSCRIPTS_DIR", NSHomeDirectory() + "/Documents/macrec/transcripts")
+        let summary = SummaryStatus.shared.snapshot
+        h.summary = ppMode == .off ? .off : summary.0
+        if let failed = summary.2, FileManager.default.fileExists(atPath: failed),
+           libraryCanIndexTranscript(path: failed, transcriptsDir: txDir) {
+            h.summaryFailedTranscript = failed
+            h.summaryRetryable = postProcessWritesSummaryFile(ppMode)
+        }
         let sumPref = Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT")
         let sideBySide = sumPref.isEmpty
         let sumDir = sideBySide ? txDir : sumPref
@@ -608,6 +609,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         h.notificationsDenied = notifDenied
         return h
     }
+
+    func sampleHealthForTest() -> HealthInputs { sampleHealth() }
 
     /// .md file stems (no extension) in a tree's YYYY-MM subfolder plus any root-level files —
     /// only the month that can contain today's output, so the 1 Hz sampler never walks the whole
@@ -925,11 +928,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func wireMainWindowHealth() {
         WebWindow.shared.healthSample = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
         WebWindow.shared.scanForWindow = { scanRealLibrary() }
-        // 요약 명령을 실제로 돌리는 쪽. 창은 언제 돌릴지만 알고, 프로세스는 앱이 띄운다.
         WebWindow.shared.runSummaryCommand = { cmd, done in runPostProcessCommand(cmd, completion: done) }
         WebWindow.shared.wireLibrary()
-        // 라이브 세션은 macOS 26 전용이라 창이 그 타입을 알지 않는다. 못 켜는 OS에서는 두 값이
-        // nil로 남고, 화면은 "켜기" 버튼 대신 아무것도 그리지 않는다.
         if #available(macOS 26, *) {
             WebWindow.shared.liveIsActive = { LiveCaptions.shared.active }
             WebWindow.shared.onToggleLive = { _ in LiveCaptions.shared.toggle() }
@@ -939,8 +939,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             switch action {
             case .grantPermissions: grantPermissions()
             case .openSettings(let pane): showSettings(pane: pane)
-            // 라이브러리의 "요약 다시" 칩과 똑같은 한 함수로 간다. 예전에는 flushNow()를 불러서,
-            // 실패한 요약이 아니라 지금 녹음 중인 구간을 전사했다 — 버튼 글자와 하는 일이 달랐다.
             case .retrySummary(let path):
                 WebWindow.shared.rerunSummary(transcript: URL(fileURLWithPath: path))
             case .openMeeting(let path):

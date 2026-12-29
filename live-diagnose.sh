@@ -20,9 +20,10 @@ LABEL=com.ikhoon.macrec-live-diagnose
 WC=/opt/homebrew/bin/whisper-cli
 
 # GGML model for whisper-cli (separate from the mw models). Prefer the fast turbo.
-MODEL="${WHISPER_GGML:-$HOME/whisper-models/ggml-large-v3-turbo.bin}"
-[[ -f "$MODEL" ]] || MODEL=$(/usr/bin/find "$HOME/Library/Application Support/MacWhisper/models" -name "ggml*turbo*.bin" 2>/dev/null | head -1)
-[[ -f "$MODEL" ]] || MODEL=$(/usr/bin/find "$HOME/Library/Application Support/MacWhisper/models" -name "ggml-large-v3.bin" 2>/dev/null | head -1)
+MODELS="$HOME/Library/Application Support/macrec/models"
+MODEL="${WHISPER_GGML:-$MODELS/ggml-large-v3-turbo.bin}"
+[[ -f "$MODEL" ]] || MODEL="$MODELS/ggml-large-v3.bin"
+[[ -f "$MODEL" ]] || MODEL="$HOME/whisper-models/ggml-large-v3-turbo.bin"
 
 echo "=== macrec LIVE diagnosis @ $(date '+%F %T') ==="
 echo "capture=$CAPTURE"

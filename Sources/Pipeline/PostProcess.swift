@@ -88,6 +88,11 @@ func summaryOutputPath(transcriptPath: String, outDir: String) -> String {
     return root.appendingPathComponent("\(base).md").path
 }
 
+/// Non-interactive Codex invocation shared by summary, digest, title extraction, and structured sidecar.
+/// Under launchd the cwd is not a trusted Git repository, so `--skip-git-repo-check` is required;
+/// `--ephemeral --sandbox read-only --color never` avoids session clutter, writes, and ANSI escapes.
+let codexExecInvocation = "codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never -"
+
 /// Build the shell invocation for a post-process run — nil when there's nothing to do. Pure + testable.
 /// BUILT-IN (summary): the agent CLI gets the prompt and the transcript on stdin, output redirected to
 /// the summary path. FREEFORM (shell): the user's command with the transcript path appended.
@@ -109,7 +114,7 @@ func postProcessInvocation(mode: PostProcessMode, runner: SummaryRunner, prompt:
         case .claude: runnerCmd = "claude --safe-mode -p \(shq(effective)) < \(shq(transcriptPath))"
         case .gemini: runnerCmd = "gemini -p \(shq(effective)) < \(shq(transcriptPath))"
         // codex exec takes the prompt from stdin with `-`; prepend it to the transcript.
-        case .codex:  runnerCmd = "{ printf '%s\\n\\n' \(shq(effective)); cat \(shq(transcriptPath)); } | codex exec -"
+        case .codex:  runnerCmd = "{ printf '%s\\n\\n' \(shq(effective)); cat \(shq(transcriptPath)); } | \(codexExecInvocation)"
         }
         // The output dir may not exist (review finding: the redirect just failed); and a failed run
         // must not leave a misleading empty summary — write .partial, promote (with the file-name H1)

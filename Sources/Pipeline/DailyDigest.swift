@@ -158,7 +158,7 @@ func dailyDigestInvocation(runner: SummaryRunner, prompt: String, inputs: [Strin
     switch runner {
     case .claude: runnerCmd = "\(cat) | claude --safe-mode -p \(shq(prompt))"
     case .gemini: runnerCmd = "\(cat) | gemini -p \(shq(prompt))"
-    case .codex:  runnerCmd = "{ printf '%s\\n\\n' \(shq(prompt)); \(cat); } | codex exec -"
+    case .codex:  runnerCmd = "{ printf '%s\\n\\n' \(shq(prompt)); \(cat); } | \(codexExecInvocation)"
     }
     return "mkdir -p \(shq(dir)) && " + titledPromoteTail(runnerCmd: runnerCmd, outPath: outPath)
 }
@@ -218,34 +218,72 @@ final class SummaryStatus {
     // `activity` slot only remembers the LAST run, so the engine's automatic run and the Library's
     // Re-run button need this set to keep from racing each other onto the same .partial files.
     private var running = Set<String>()
-    /// 마지막으로 실패한 트랜스크립트의 경로. 상태 화면의 "다시 시도"가 무엇을 다시 돌릴지 아는
-    /// 유일한 길이다 — 파일 이름만 들고 있던 동안 그 버튼은 실패한 요약이 아니라 지금 녹음 중인
-    /// 구간을 전사하고 있었다. 다이제스트의 실패는 여기 안 남는다(다시 돌릴 트랜스크립트가 없다).
     private var failedTranscript: String?
+    private var visibleRunPath: String?
+    var terminalTransitionProbeForTest: (() -> Void)?
 
     var current: SummaryActivity { lock.lock(); defer { lock.unlock() }; return activity }
     var lastOutput: String? { lock.lock(); defer { lock.unlock() }; return lastPath }
-    /// Both halves under ONE lock: reading them separately lets a failure land between the two and the
-    /// row then offers to reveal a file for a run that just failed.
-    var snapshot: (SummaryActivity, String?) { lock.lock(); defer { lock.unlock() }; return (activity, lastPath) }
-
-    /// 실패한 트랜스크립트의 경로 — 없으면 nil. 다시 돌릴 것이 없다는 뜻이다.
     var lastFailedTranscript: String? { lock.lock(); defer { lock.unlock() }; return failedTranscript }
+    /// One lock keeps the visible activity, last output, and retry target from describing different runs.
+    var snapshot: (SummaryActivity, String?, String?) {
+        lock.lock(); defer { lock.unlock() }
+        return (activity, lastPath, failedTranscript)
+    }
 
-    func started(_ file: String) { lock.lock(); activity = .running(file); failedTranscript = nil; lock.unlock() }
+    func started(_ file: String) {
+        lock.lock(); activity = .running(file); failedTranscript = nil; visibleRunPath = nil; lock.unlock()
+    }
+    func started(_ file: String, path: String) {
+        lock.lock(); activity = .running(file); failedTranscript = nil; visibleRunPath = path; lock.unlock()
+    }
     func finished(_ file: String, at date: Date, output: String?) {
-        lock.lock(); activity = .done(file, date); lastPath = output; failedTranscript = nil; lock.unlock()
+        lock.lock()
+        activity = .done(file, date); lastPath = output; failedTranscript = nil; visibleRunPath = nil
+        lock.unlock()
     }
     func failed(_ file: String, at date: Date, reason: String?, transcript: String? = nil) {
-        lock.lock(); activity = .failed(file, date, reason: reason); failedTranscript = transcript; lock.unlock()
+        lock.lock()
+        activity = .failed(file, date, reason: reason); failedTranscript = transcript; visibleRunPath = nil
+        lock.unlock()
     }
 
-    func beginRun(path: String) { lock.lock(); running.insert(path); lock.unlock() }
+    /// Claim one transcript's runner slot atomically. A separate isRunning/beginRun pair lets the
+    /// engine and Library both pass the check and write the same .partial file.
+    func tryBeginRun(path: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !running.contains(path) else { return false }
+        running.insert(path)
+        return true
+    }
     func endRun(path: String) { lock.lock(); running.remove(path); lock.unlock() }
     func isRunning(path: String) -> Bool { lock.lock(); defer { lock.unlock() }; return running.contains(path) }
 
+    /// Publish the terminal state before another runner can claim this transcript. Releasing the slot
+    /// first let a newer `.running` state be overwritten by the older run's delayed completion.
+    func finishedRun(path: String, file: String, at date: Date, output: String?) {
+        lock.lock()
+        running.remove(path); terminalTransitionProbeForTest?()
+        guard visibleRunPath == path else { lock.unlock(); return }
+        activity = .done(file, date); lastPath = output; failedTranscript = nil
+        visibleRunPath = nil
+        lock.unlock()
+    }
+
+    func failedRun(path: String, file: String, at date: Date, reason: String?, transcript: String?) {
+        lock.lock()
+        running.remove(path); terminalTransitionProbeForTest?()
+        guard visibleRunPath == path else { lock.unlock(); return }
+        activity = .failed(file, date, reason: reason); failedTranscript = transcript
+        visibleRunPath = nil
+        lock.unlock()
+    }
+
     func resetForTest() {
-        lock.lock(); activity = .idle; lastPath = nil; failedTranscript = nil; running.removeAll(); lock.unlock()
+        lock.lock()
+        activity = .idle; lastPath = nil; failedTranscript = nil; visibleRunPath = nil; running.removeAll()
+        terminalTransitionProbeForTest = nil
+        lock.unlock()
     }
 }
 
@@ -308,7 +346,10 @@ func postProcessWritesSummaryFile(_ mode: PostProcessMode) -> Bool { mode == .su
 @discardableResult
 func reapFailedPostProcess(outPath: String, fs: FileManager = .default) -> String? {
     let partial = outPath + ".partial"
-    defer { try? fs.removeItem(atPath: partial) }
+    defer {
+        try? fs.removeItem(atPath: partial)
+        try? fs.removeItem(atPath: outPath + ".partial2")
+    }
     // Read a head, not the file: a runner can stream megabytes before it dies. Lossy decoding, because a
     // half-written UTF-8 sequence at the cut must not throw the reason away.
     guard let h = FileHandle(forReadingAtPath: partial) else { return nil }
@@ -321,17 +362,42 @@ func reapFailedPostProcess(outPath: String, fs: FileManager = .default) -> Strin
     return reason.map { String($0.prefix(200)) }
 }
 
-func postProcessInvocationFromPrefs(transcriptPath: String) -> String? {
+/// Prefer the runner's stderr/stdout pipe, then its redirected output, and only then an exit code.
+/// A promotion can fail after `.partial` contains valid summary prose, so the pipe owns stage errors.
+func postProcessFailureReason(outPath: String?, processOutput: String?, status: Int32) -> String {
+    let redirectedOutput = outPath.flatMap { reapFailedPostProcess(outPath: $0) }
+    if let reason = processOutput?.split(separator: "\n")
+        .map({ $0.trimmingCharacters(in: .whitespaces) })
+        .first(where: { !$0.isEmpty }) {
+        return String(reason.prefix(200))
+    }
+    if let redirectedOutput { return redirectedOutput }
+    return "exit \(status)"
+}
+
+struct PostProcessPlan {
+    let mode: PostProcessMode
+    let runner: SummaryRunner
+    let command: String
+    let output: String?
+}
+
+/// One immutable preference snapshot for one run. Reading the command and mode separately let a
+/// Settings save classify a shell command as a built-in summary after it had already started.
+func postProcessPlanFromPrefs(transcriptPath: String) -> PostProcessPlan? {
+    let shellCmd = Pref.postProcessCommand
     let mode = effectivePostProcessMode(rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
-                                        shellCmd: Pref.postProcessCommand)
+                                        shellCmd: shellCmd)
     let runner = SummaryRunner(rawValue: Pref.explicit(Pref.summaryRunner, "MR_SUMMARY_RUNNER")) ?? .claude
     let prompt = effectiveSummaryPrompt(inline: Pref.explicit(Pref.summaryPrompt, "MR_SUMMARY_PROMPT"),
                                         filePath: Pref.explicit(Pref.summaryPromptFile, "MR_SUMMARY_PROMPT_FILE"))
-    return postProcessInvocation(mode: mode, runner: runner,
-                                 prompt: prompt,
-                                 shellCmd: Pref.postProcessCommand,
-                                 transcriptPath: transcriptPath,
-                                 outDir: Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT"))
+    let outDir = Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT")
+    guard let command = postProcessInvocation(mode: mode, runner: runner,
+                                              prompt: prompt, shellCmd: shellCmd,
+                                              transcriptPath: transcriptPath, outDir: outDir) else { return nil }
+    let output = postProcessWritesSummaryFile(mode)
+        ? summaryOutputPath(transcriptPath: transcriptPath, outDir: outDir) : nil
+    return PostProcessPlan(mode: mode, runner: runner, command: command, output: output)
 }
 
 /// Fire-and-forget: a slow or hung command can never block the engine. Runs in a LOGIN shell
@@ -359,9 +425,10 @@ func postProcessEnvironment(for cmd: String) -> [String: String] {
     return env
 }
 
-func runPostProcessCommand(_ command: String, completion: ((Int32) -> Void)? = nil) {
+func runPostProcessCommandWithFailure(_ command: String,
+                                      completion: @escaping (Int32, String?) -> Void) {
     let cmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !cmd.isEmpty else { return }
+    guard !cmd.isEmpty else { completion(-1, "Post-processing command is empty"); return }
     DispatchQueue.global(qos: .utility).async {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
@@ -385,10 +452,15 @@ func runPostProcessCommand(_ command: String, completion: ((Int32) -> Void)? = n
             // the reason lives in that file — see reapFailedPostProcess, which the callers use on failure.
             let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             elog("post-process: exit \(p.terminationStatus)" + (s.isEmpty ? "" : " — \(s.prefix(400))"))
-            completion?(p.terminationStatus)
+            completion(p.terminationStatus, s.isEmpty ? nil : s)
         } catch {
             elog("post-process: launch failed — \(error.localizedDescription)")
-            completion?(-1)
+            completion(-1, error.localizedDescription)
         }
     }
+}
+
+func runPostProcessCommand(_ command: String, completion: ((Int32) -> Void)? = nil) {
+    guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    runPostProcessCommandWithFailure(command) { status, _ in completion?(status) }
 }

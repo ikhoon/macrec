@@ -425,6 +425,7 @@ func runWebWindowSnapshotSubcommand(_ args: [String]) -> Never {
     var badIn = HealthInputs()
     badIn.summary = .failed("2026-03-02-1400-project-kickoff.md", Date(), reason: "Not logged in")
     badIn.summaryFailedTranscript = "/tx/2026-03/2026-03-02-1400-project-kickoff.md"
+    badIn.summaryRetryable = true
     badIn.unsummarized = ["/tx/2026-03/2026-03-02-1400-project-kickoff.md",
                           "/tx/2026-03/2026-03-01-1600-weekly.md",
                           "/tx/2026-02/2026-02-27-0930-standup.md"]

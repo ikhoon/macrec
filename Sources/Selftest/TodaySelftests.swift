@@ -90,15 +90,17 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     var failed = ok
     failed.summary = .failed("2026-07-19-1400.md", dateAt(hour: 14, minute: 5), reason: "Not logged in")
     failed.summaryFailedTranscript = "/tx/2026-07/2026-07-19-1400.md"
+    failed.summaryRetryable = true
     let fRow = todayHealth(failed).first { $0.title == "Summary FAILED" }
-    // Retry가 무엇을 다시 돌릴지 들고 있어야 한다. 들고 있지 않던 동안 그 버튼은 실패한 요약이
-    // 아니라 지금 녹음 중인 구간을 전사했다 — 글자와 하는 일이 다른 버튼이었다.
-    var failedNoPath = failed; failedNoPath.summaryFailedTranscript = ""
-    check("today: a failed summary shows the reason and a Retry that names the transcript",
+    var failedWithoutTarget = failed
+    failedWithoutTarget.summaryFailedTranscript = ""
+    var failedInShellMode = failed
+    failedInShellMode.summaryRetryable = false
+    check("today: a failed summary offers Retry for the failed transcript only",
           fRow?.level == .bad && fRow?.detail.contains("Not logged in") == true
               && fRow?.action == .retrySummary(transcript: "/tx/2026-07/2026-07-19-1400.md")
-              // 다시 돌릴 것이 없으면 버튼도 없다 — 눌러도 아무 일 없는 버튼을 그리지 않는다.
-              && todayHealth(failedNoPath).first { $0.title == "Summary FAILED" }?.action == HealthAction.none)
+              && todayHealth(failedWithoutTarget).first { $0.title == "Summary FAILED" }?.action == HealthAction.none
+              && todayHealth(failedInShellMode).first { $0.title == "Summary FAILED" }?.action == HealthAction.none)
 
     // A runner that isn't on PATH is bad even while idle.
     var noRunner = ok; noRunner.runnerResolved = false
@@ -186,13 +188,12 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     // input that exercises Test / Grant / Retry / no-button together.
     var mix = ok; mix.captureTest = .silent; mix.calendarGranted = false
     mix.summary = .failed("x.md", dateAt(hour: 14, minute: 0), reason: "Not logged in")
-    mix.summaryFailedTranscript = "/tx/2026-07/x.md"   // Retry는 다시 돌릴 파일을 알아야 버튼이 된다
+    mix.summaryFailedTranscript = "/tx/2026-07/x.md"
+    mix.summaryRetryable = true
     mix.outageSeconds = 18 * 3600   // #27: a past outage row must render an "Open log" button, not a dead end
     mix.capturedSilenceToday = true // dropped-metric: a "Recorded silence earlier" row must also open the log
     mix.tapFallbackToday = true     // #181: the fallback row must open the log too
     mix.notificationsDenied = true  // #33: a "Notifications off" row must render a Settings… deep-link
-    // 행동 → 버튼. 예전에는 AppKit 창에 물어봤지만, 이제 글자와 주소를 같이 내는 순수 함수가
-    // 그 답의 주인이다(healthActionChip) — 화면에 뜨는 버튼과 눌렀을 때 가는 곳이 갈릴 수 없다.
     func buttonTitle(_ rows: [HealthRow], _ title: String) -> String? {
         rows.first { $0.title == title }.flatMap { healthActionChip($0.action)?.title }
     }
@@ -205,7 +206,6 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
               && buttonTitle(mixRows, "Recorded silence earlier") == "Open log"    // dropped-metric row
               && buttonTitle(mixRows, "Notifications") == "Settings…"              // #33 deep-link
               && buttonTitle(mixRows, "Microphone") == nil                         // granted → no button
-              // 그리고 그 버튼이 실제로 화면에 그려지고 주소를 갖는다 — 창을 띄우지 않고 확인한다.
               && WebChrome.statusHTML(mixRows, hero: healthHero(mixRows)).contains("macrec-act:test"))
     // #33: the row shows ONLY on definitive denial (not undetermined), is a warn, and never background-alerts.
     check("today: notifications-off is a warn row, only when denied, and never a background alert",
@@ -221,7 +221,8 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     let notRec = HealthRow(group: "Capture", title: "Not recording", detail: "The engine isn't capturing.", level: .bad, action: .none)
     let toolBad = HealthRow(group: "Pipeline", title: "whisper-cli", detail: "Not found on PATH.", level: .bad, action: .openSettings(pane: "Transcripts"))
     let micBad = HealthRow(group: "Permissions", title: "Microphone", detail: "Denied.", level: .bad, action: .grantPermissions, suppressBackgroundAlert: true)
-    let sumFail = HealthRow(group: "Pipeline", title: "Summary FAILED", detail: "x — boom", level: .bad, action: .retrySummary(transcript: "/tx/x.md"), suppressBackgroundAlert: true)
+    let sumFail = HealthRow(group: "Pipeline", title: "Summary FAILED", detail: "x — boom", level: .bad,
+                            action: .retrySummary(transcript: "/tx/x.md"), suppressBackgroundAlert: true)
     let paused = HealthRow(group: "Capture", title: "Paused", detail: "Recording is paused.", level: .warn, action: .none)
     let all = [notRec, toolBad, micBad, sumFail, paused]
     let (t1, bad1, al1) = healthAlerts(rows: all, lastBad: [], alerted: [])              // first sight: debounce holds

@@ -33,6 +33,7 @@ struct HealthInputs {
     /// The transcript whose summary failed — the file "Retry" would re-run. Empty when there is
     /// nothing to re-run (a failed daily digest, or a failure this process didn't see).
     var summaryFailedTranscript = ""
+    var summaryRetryable = false
     var transcriptsToday = 0
     var summariesToday = 0
     var digestEnabled = false
@@ -70,11 +71,7 @@ enum HealthAction: Equatable {
     /// to throw this away and open whatever pane was last selected, so "Settings…" on a whisper row and
     /// on a summaries row went to the same place.
     case openSettings(pane: String)
-    /// 다시 돌릴 트랜스크립트의 경로를 실어 나른다. 경로 없는 "다시 시도"는 무엇을 다시 할지
-    /// 모르므로 버튼이 아니다 — 예전에는 이 행동이 실패한 요약이 아니라 지금 녹음 중인 구간을
-    /// 전사했다. 누를 수 있는 것과 그것이 하는 일은 한 값에서 나온다.
     case retrySummary(transcript: String)
-    /// 그 회의를 라이브러리에서 연다 — 요약을 되살리는 버튼이 사는 곳이다.
     case openMeeting(transcript: String)
     case testCapture
     case showLog                    // open the app log (where the #27 "was DOWN" detail lives)
@@ -189,7 +186,7 @@ func todayHealth(_ i: HealthInputs) -> [HealthRow] {
     case .failed(let f, _, let reason):
         rows.append(HealthRow(group: "Pipeline", title: "Summary FAILED",
                               detail: "\(f) — \(reason ?? "unknown reason")", level: .bad,
-                              action: i.summaryFailedTranscript.isEmpty
+                              action: !i.summaryRetryable || i.summaryFailedTranscript.isEmpty
                                   ? .none : .retrySummary(transcript: i.summaryFailedTranscript),
                               suppressBackgroundAlert: true))   // the pipeline already pushes its own "Summary failed"
     }

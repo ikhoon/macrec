@@ -213,6 +213,12 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     check("library: roots expand ~ symmetrically (typed ~/dir isn't scanned literally)",
           !libraryRoots(transcripts: "~/t", summaryOut: "~/s", dailyOut: "", audioDir: "").summaries.hasPrefix("~")
               && libraryRoots(transcripts: "/abs", summaryOut: "", dailyOut: "", audioDir: "").summaries == "/abs")
+    check("library: Retry is routeable only for a transcript the configured scan can index",
+          libraryCanIndexTranscript(path: "/tx/2026-03/2026-03-02-1400.md", transcriptsDir: "/tx")
+              && libraryCanIndexTranscript(path: "/tx/2026-03-02-1400.md", transcriptsDir: "/tx")
+              && !libraryCanIndexTranscript(path: "/old/2026-03/2026-03-02-1400.md", transcriptsDir: "/tx")
+              && !libraryCanIndexTranscript(path: "/tx/2026-03/deeper/2026-03-02-1400.md", transcriptsDir: "/tx")
+              && !libraryCanIndexTranscript(path: "/tx/2026-03/notes.md", transcriptsDir: "/tx"))
     // WIRING (dead-affordance lesson): the tray summary row drives the REAL show(selecting:) logic to
     // land its right pane ON the summary AND on the digest (a distinct picker-hidden branch) — not just
     // the pure matcher. Both fixture rows have no file on disk, so they must resolve via the index.
@@ -382,6 +388,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     healthFix.audioGranted = true; healthFix.micGranted = true; healthFix.calendarGranted = true
     healthFix.recording = true; healthFix.modelReady = true; healthFix.modelName = "large-v3"
     healthFix.whisperResolved = true; healthFix.runnerResolved = true; healthFix.runnerName = "claude"
+
     check("windowed app: launches as a regular (Dock) app; only a real quit terminates",
           launchActivationPolicy() == .regular)
     check("windowed app: only a real quit terminates",
@@ -1117,6 +1124,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         var failedIn = HealthInputs()
         failedIn.summary = .failed("x.md", Date(), reason: "Not logged in")
         failedIn.summaryFailedTranscript = "/tx/2026-07/x.md"
+        failedIn.summaryRetryable = true
         w.healthSample = { failedIn }
         var gotAction: HealthAction?
         w.onHealthAction = { gotAction = $0 }
@@ -1405,5 +1413,6 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
               && librarySummarySlot(kind: .digest, hasInvocation: false, writesSummaryFile: false,
                                     hasSummary: false, phase: .running).spinning == false)
     // Header-action wiring, driven like a user (scenario-style: the holes live in the wiring).
+
     // Seek links drive the player (wiring): click → lazy-load, seek (clamped), play — muted here.
 }
