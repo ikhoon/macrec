@@ -741,7 +741,14 @@ func runWebClickSubcommand(_ args: [String]) -> Never {
     let probe8 = ClickProbe()
     probe8.run(html: viewPage, targets: [("보기 옵션", ".orow .seg a:not(.on)"),
                                          ("레일 → 보기", ".nav[href=\"macrec-go:view\"]")])
-    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7, probe8, probe9, probe10, probe11]
+    let longSummary = "# Long summary\n\n"
+        + (1...60).map { "- Bullet item \($0) with enough text to overflow the viewport." }.joined(separator: "\n")
+    let scrollPage = WebChrome.libraryPage(days: days, selectedKey: nil,
+                                           body: WebDetail.renderBody(longSummary),
+                                           today: "2026-03-02", yesterday: "2026-03-01", capture: nil)
+    let probe12 = ClickProbe()
+    probe12.checkScroll(html: scrollPage)
+    exit([probe, probe2, probe3, probe4, probe5, probe6, probe7, probe8, probe9, probe10, probe11, probe12]
         .contains { $0.failed } ? 1 : 0)
 }
 
@@ -775,6 +782,29 @@ final class ClickProbe: NSObject, WKNavigationDelegate {
             }
         }
         print(failed ? "web-click: FAILED" : "web-click: 모든 컨트롤이 이벤트를 돌려준다")
+    }
+
+    /// Verify long documents constrain `.doc` to the viewport so vertical scrolling actually works
+    /// (missing `grid-template-rows: minmax(0,1fr)` + `min-height:0` stretched `.doc` past 100vh).
+    func checkScroll(html: String) {
+        loaded = false
+        web.navigationDelegate = self
+        web.loadHTMLString(html, baseURL: nil)
+        pump { self.loaded }
+        guard loaded else { print("web-click: scroll ✗ page failed to load"); failed = true; return }
+        var metrics: [Int]?
+        web.evaluateJavaScript(
+            "var d=document.querySelector('.doc'); d ? [Math.round(d.clientHeight), Math.round(d.scrollHeight), Math.round(window.innerHeight)] : null"
+        ) { val, _ in
+            metrics = (val as? [NSNumber])?.map(\.intValue)
+        }
+        pump { metrics != nil }
+        guard let m = metrics, m.count == 3, m[0] <= m[2], m[1] > m[0] else {
+            print("web-click: scroll ✗ .doc cannot scroll (metrics=\(metrics?.description ?? "nil"))")
+            failed = true
+            return
+        }
+        print("web-click: scroll ✓ .doc client=\(m[0])px scroll=\(m[1])px viewport=\(m[2])px")
     }
 
     private func pump(_ done: () -> Bool) {
