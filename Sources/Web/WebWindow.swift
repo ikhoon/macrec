@@ -438,6 +438,10 @@ extension WebWindow {
               let day = days.first(where: { $0.day == hit.day }),
               day.entries.indices.contains(hit.index) else { return }
         state.section = "library"
+        state.query = ""
+        state.digestOnly = false
+        state.monthMode = false
+        state.dayFilter = nil
         state.selectedKey = WebChrome.rowKey(day: hit.day, index: hit.index)
         startSummary(for: day.entries[hit.index])
     }
@@ -471,7 +475,8 @@ extension WebWindow {
                                status: Int32, processOutput: String?)
     {
         if status == 0 {
-            let audioDir = Pref.explicit(Pref.audioDir, "MR_AUDIO_DIR")
+            let audioDir = Pref.str(Pref.audioDir, "MR_AUDIO_DIR",
+                                    NSHomeDirectory() + "/Documents/macrec/audio")
             let resolvedAudio = audioDir.isEmpty ? nil : (audioDir as NSString).expandingTildeInPath
             runTitleExtractionIfUntitled(transcript: target, summaryOut: out, audioDir: resolvedAudio,
                                          runner: runner, runCommand: runTitleCommand) { [weak self] finalURL, finalFile, finalOut in

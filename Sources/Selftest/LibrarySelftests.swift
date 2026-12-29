@@ -1440,13 +1440,17 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
             let deadline = Date().addingTimeInterval(2)
             while !cond(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         }
-        // 1) Failure before `.partial` exists still surfaces captured child stderr in the web view.
+        // 1) Start on Status (builtKey != target) to reproduce the Status→Retry silent no-op bug,
+        //    and verify failure before `.partial` exists surfaces captured child stderr in the web view.
+        w.state.section = "status"
+        w.state.query = "unrelated"
         w.runSummaryCommand = { _, done in done(1, "codex: not logged in") }
         _ = page()
         w.rerunSummary(transcript: tx)
         pump { !SummaryStatus.shared.isRunning(path: tx.path) }
         let errHTML = page()
-        let stderrSurfaced = errHTML.contains("codex: not logged in")
+        let stderrSurfaced = w.state.section == "library" && w.state.query.isEmpty
+            && errHTML.contains("codex: not logged in")
             && SummaryStatus.shared.lastFailedTranscript == tx.path
         // 2) Success on an untitled transcript holds ownership until title extraction finishes,
         //    renames transcript+summary, and keeps selection on the renamed file.

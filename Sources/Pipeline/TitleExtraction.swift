@@ -141,7 +141,8 @@ func applyExtractedTitle(transcriptPath: String, summaryPath: String?, audioDir:
     }
     guard cleanExtractedTitle(title) != nil,
           let plan = titleRenamePlan(files: files, stem: stem, slug: slug,
-                                     exists: { fm.fileExists(atPath: $0) }) else { return nil }
+                                     exists: { fm.fileExists(atPath: $0) }),
+          plan.contains(where: { $0.from == transcriptPath }) else { return nil }
     var done: [(from: String, to: String)] = []
     for step in plan {
         do {
@@ -165,7 +166,7 @@ func applyExtractedTitle(transcriptPath: String, summaryPath: String?, audioDir:
         try? text.write(toFile: path, atomically: true, encoding: .utf8)
         if let mdate { try? fm.setAttributes([.modificationDate: mdate], ofItemAtPath: path) }
     }
-    let newTranscript = plan.first { $0.from == transcriptPath }!.to
+    guard let newTranscript = plan.first(where: { $0.from == transcriptPath })?.to else { return nil }
     rewrite(newTranscript, [("\(stem).wav", "\(newStem).wav"), ("\(stem).m4a", "\(newStem).m4a")])
     let newSummary = summaryPath.flatMap { s in plan.first { $0.from == s }?.to }
     if let s = newSummary { rewrite(s, [("# \(stem)", "# \(newStem)")]) }
@@ -173,10 +174,8 @@ func applyExtractedTitle(transcriptPath: String, summaryPath: String?, audioDir:
     return (newTranscript, newSummary)
 }
 
-/// Shared best-effort auto-titling for untitled recordings after a summary lands. Both the
-/// recording engine and manual Library Summarize call this so ownership spans the rename and
-/// neither path diverges. Always invokes `completion` once with the final transcript URL, display
-/// file name, and summary path (unchanged on skip or failure).
+/// Shared best-effort auto-titling for untitled recordings so engine and manual Summarize hold
+/// ownership across the rename through one code path.
 func runTitleExtractionIfUntitled(transcript: URL, summaryOut: String?, audioDir: String?,
                                   runner: SummaryRunner,
                                   runCommand: @escaping (String, @escaping (Int32, String) -> Void) -> Void = {
