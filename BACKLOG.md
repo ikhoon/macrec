@@ -15,12 +15,13 @@ Grouped by the `VISION.md` pillars. Checked = done/merged. Kept current as work 
       current flattened output layout can map both inputs to one `-sum.md`; define a migration-safe
       layout before changing existing paths.
 
-- [ ] **Today dashboard follow-ups** (increment 1 shipped: capture/permissions/pipeline/output health
+- [x] **Today dashboard follow-ups** (increment 1 shipped: capture/permissions/pipeline/output health
       with fix buttons, tray → Today… ⌘D). red→system-notification path so a closed window still warns
       ✅ (#150, #32 — debounced BAD-condition push). Dropped-metric verdict ✅ (#165 — a live mic
       recording pure digital silence across consecutive rotations is surfaced; mic-only + gated after
       a review round rejected the two-source signal for cry-wolf). Long-detail stretch fixed ✅ (#161).
-      Next: per-permission Settings deep-link.
+      Per-pane Settings deep-link (`openSettings(pane:)`) + 14-day missing-summary backlog shipped in
+      unified Web Window ✅ (#191).
 
 - [x] **Windowed desktop app, increment 1** (maintainer asks, all shipped tonight): a Delete button on
       every Library list row ✅ (#162); a month calendar above the list — click a date, see that day,
@@ -114,11 +115,11 @@ Grouped by the `VISION.md` pillars. Checked = done/merged. Kept current as work 
 - [x] **Playback sync** — click a transcript line → jump to that point in the recorded audio (post-session
       review). *(MacWhisper)* Done in the Library preview (Increment 2), with transcript Export…
       (md/txt/SRT/VTT) and a Re-run summary header action.
-- [ ] Library follow-ups from the Increment-2 review: a Library-run "Summarize" doesn't retitle an
-      untitled transcript (the engine's automatic run does, via `extractTitleIfUntitled` — needs an
-      engine handle in the window); failed summaries surface in the preview header but not yet as a
-      trailing icon on the list row; failure memory is the in-memory `SummaryStatus` slot, so only the
-      most recent engine failure survives (persistence would need a sidecar marker).
+- [ ] Library follow-ups from the Increment-2 review: manual "Summarize" now retitles untitled
+      transcripts via shared `extractTitleIfUntitled` and surfaces runner stderr ✅; remaining:
+      failed summaries surface in Status and the preview header but not yet as a trailing icon on
+      the list row; failure memory is the in-memory `SummaryStatus` slot (14-day missing-summary
+      backlog in Status covers persisted gaps).
 
 ## Bugs / edges
 

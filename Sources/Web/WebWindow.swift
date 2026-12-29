@@ -42,8 +42,12 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     private var bodyCache: [URL: (stamp: Date, text: String)] = [:]
     /// 요약을 다시 돌린 회의가 어디까지 왔는지. 성공하면 지운다 — 상태는 결과 파일이 말한다.
     private var rerunPhase: [URL: LibraryRerunPhase] = [:]
-    /// 요약 명령을 실제로 돌리는 쪽. 앱이 넣어준다 — 창이 프로세스를 띄우는 법을 알 이유가 없다.
-    var runSummaryCommand: ((String, @escaping (Int32) -> Void) -> Void)?
+    /// Summary command runner injected by the app so the window never spawns processes directly.
+    var runSummaryCommand: ((String, @escaping (Int32, String?) -> Void) -> Void)?
+    /// Title-extraction command runner (defaults to login-shell capture; injectable for selftest).
+    var runTitleCommand: (String, @escaping (Int32, String) -> Void) -> Void = {
+        runCommandCapturingOutput($0, completion: $1)
+    }
     private var player: AVAudioPlayer?
     private var playTimer: Timer?
 
@@ -429,12 +433,22 @@ extension WebWindow {
     }
 
     func rerunSummary(transcript: URL) {
-        guard let hit = libraryEntryToSelect(days: scanForWindow(), target: transcript) else { return }
-        rerunSummary(rowKey: WebChrome.rowKey(day: hit.day, index: hit.index))
+        let days = scanForWindow()
+        guard let hit = libraryEntryToSelect(days: days, target: transcript),
+              let day = days.first(where: { $0.day == hit.day }),
+              day.entries.indices.contains(hit.index) else { return }
+        state.section = "library"
+        state.selectedKey = WebChrome.rowKey(day: hit.day, index: hit.index)
+        startSummary(for: day.entries[hit.index])
     }
 
     private func rerunSummary(rowKey: String) {
-        guard let e = entryByKey(rowKey), summarySlot(for: e).buttonTitle != nil,
+        guard let e = entryByKey(rowKey) else { return }
+        startSummary(for: e)
+    }
+
+    private func startSummary(for e: LibraryEntry) {
+        guard summarySlot(for: e).buttonTitle != nil,
               let plan = postProcessPlanFromPrefs(transcriptPath: e.url.path),
               let out = plan.output,
               let run = runSummaryCommand else { return }
@@ -445,22 +459,46 @@ extension WebWindow {
         rerunPhase[target] = .running
         SummaryStatus.shared.started(file, path: target.path)
         reload()
-        run(plan.command) { [weak self] status in
-            DispatchQueue.main.async { self?.rerunFinished(target: target, file: file, out: out, status: status) }
+        run(plan.command) { [weak self] status, processOutput in
+            DispatchQueue.main.async {
+                self?.rerunFinished(target: target, file: file, out: out, runner: plan.runner,
+                                    status: status, processOutput: processOutput)
+            }
         }
     }
 
-    private func rerunFinished(target: URL, file: String, out: String, status: Int32) {
+    private func rerunFinished(target: URL, file: String, out: String, runner: SummaryRunner,
+                               status: Int32, processOutput: String?)
+    {
         if status == 0 {
-            rerunPhase[target] = nil
-            SummaryStatus.shared.finishedRun(path: target.path, file: file, at: Date(), output: out)
-        } else {
-            let why = postProcessFailureReason(outPath: out, processOutput: nil, status: status)
-            rerunPhase[target] = .failed(why)
-            SummaryStatus.shared.failedRun(path: target.path, file: file, at: Date(), reason: why,
-                                           transcript: target.path)
-            elog("web: re-run summary exited \(status) for \(file) — \(why)")
+            let audioDir = Pref.explicit(Pref.audioDir, "MR_AUDIO_DIR")
+            let resolvedAudio = audioDir.isEmpty ? nil : (audioDir as NSString).expandingTildeInPath
+            runTitleExtractionIfUntitled(transcript: target, summaryOut: out, audioDir: resolvedAudio,
+                                         runner: runner, runCommand: runTitleCommand) { [weak self] finalURL, finalFile, finalOut in
+                DispatchQueue.main.async {
+                    guard let self else {
+                        SummaryStatus.shared.finishedRun(path: target.path, file: finalFile,
+                                                         at: Date(), output: finalOut)
+                        return
+                    }
+                    let wasViewing = self.builtEntry?.url.standardizedFileURL == target.standardizedFileURL
+                    self.rerunPhase[target] = nil
+                    SummaryStatus.shared.finishedRun(path: target.path, file: finalFile,
+                                                     at: Date(), output: finalOut)
+                    if wasViewing, finalURL.standardizedFileURL != target.standardizedFileURL,
+                       let hit = libraryEntryToSelect(days: self.scanForWindow(), target: finalURL) {
+                        self.state.selectedKey = WebChrome.rowKey(day: hit.day, index: hit.index)
+                    }
+                    self.reload()
+                }
+            }
+            return
         }
+        let why = postProcessFailureReason(outPath: out, processOutput: processOutput, status: status)
+        rerunPhase[target] = .failed(why)
+        SummaryStatus.shared.failedRun(path: target.path, file: file, at: Date(), reason: why,
+                                       transcript: target.path)
+        elog("web: re-run summary exited \(status) for \(file) — \(why)")
         reload()
     }
 

@@ -172,3 +172,47 @@ func applyExtractedTitle(transcriptPath: String, summaryPath: String?, audioDir:
     elog("title: \(stem) → \(newStem)")
     return (newTranscript, newSummary)
 }
+
+/// Shared best-effort auto-titling for untitled recordings after a summary lands. Both the
+/// recording engine and manual Library Summarize call this so ownership spans the rename and
+/// neither path diverges. Always invokes `completion` once with the final transcript URL, display
+/// file name, and summary path (unchanged on skip or failure).
+func runTitleExtractionIfUntitled(transcript: URL, summaryOut: String?, audioDir: String?,
+                                  runner: SummaryRunner,
+                                  runCommand: @escaping (String, @escaping (Int32, String) -> Void) -> Void = {
+                                      runCommandCapturingOutput($0, completion: $1)
+                                  },
+                                  onTitled: ((String) -> Void)? = nil,
+                                  completion: @escaping (URL, String, String?) -> Void)
+{
+    let originalFile = transcript.lastPathComponent
+    guard let summaryOut, FileManager.default.fileExists(atPath: summaryOut) else {
+        completion(transcript, originalFile, summaryOut); return
+    }
+    let stem = transcript.deletingPathExtension().lastPathComponent
+    guard isUntitledStem(stem) else { completion(transcript, originalFile, summaryOut); return }
+    // A near-empty summary has nothing to name (a manual flush of a silent segment produced a
+    // garbage English title in production) — the runner also answers NONE, but don't even ask.
+    let bytes = ((try? FileManager.default.attributesOfItem(atPath: summaryOut))?[.size] as? Int) ?? 0
+    guard bytes >= 200 else {
+        elog("title: summary too small (\(bytes) B) — leaving \(stem) untitled")
+        completion(transcript, originalFile, summaryOut); return
+    }
+    let cmd = titleExtractionInvocation(runner: runner, summaryPath: summaryOut)
+    runCommand(cmd) { status, raw in
+        guard status == 0, let title = cleanExtractedTitle(raw) else {
+            elog("title: extraction skipped for \(stem) (exit \(status), reply \(String(raw.prefix(80))))")
+            completion(transcript, originalFile, summaryOut); return
+        }
+        guard let renamed = applyExtractedTitle(transcriptPath: transcript.path,
+                                                summaryPath: summaryOut,
+                                                audioDir: audioDir,
+                                                title: title) else {
+            completion(transcript, originalFile, summaryOut); return
+        }
+        let newURL = URL(fileURLWithPath: renamed.transcript)
+        let newName = newURL.lastPathComponent
+        onTitled?(newName)
+        completion(newURL, newName, renamed.summary)
+    }
+}

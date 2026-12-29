@@ -538,36 +538,13 @@ final class RecordingEngine {
     /// stem. Best-effort — any failure leaves the untitled names in place; the pure layers
     /// (clean/plan/apply) are selftested, only the runner call itself is not.
     private func extractTitleIfUntitled(transcript: URL, summaryOut: String?, runner: SummaryRunner,
-                                        completion: @escaping (String, String?) -> Void) {
-        let originalFile = transcript.lastPathComponent
-        let audioDir = cfg.audioDir.path
-        guard let summaryOut, FileManager.default.fileExists(atPath: summaryOut) else {
-            completion(originalFile, summaryOut); return
-        }
-        let stem = transcript.deletingPathExtension().lastPathComponent
-        guard isUntitledStem(stem) else { completion(originalFile, summaryOut); return }
-        // A near-empty summary has nothing to name (a manual flush of a silent segment produced a
-        // garbage English title in production) — the runner also answers NONE, but don't even ask.
-        let bytes = ((try? FileManager.default.attributesOfItem(atPath: summaryOut))?[.size] as? Int) ?? 0
-        guard bytes >= 200 else {
-            elog("title: summary too small (\(bytes) B) — leaving \(stem) untitled")
-            completion(originalFile, summaryOut); return
-        }
-        let cmd = titleExtractionInvocation(runner: runner, summaryPath: summaryOut)
-        titleExtractionRunner(cmd) { [weak self] status, raw in
-            guard status == 0, let title = cleanExtractedTitle(raw) else {
-                elog("title: extraction skipped for \(stem) (exit \(status), reply \(String(raw.prefix(80))))")
-                completion(originalFile, summaryOut); return
-            }
-            guard let renamed = applyExtractedTitle(transcriptPath: transcript.path,
-                                                    summaryPath: summaryOut,
-                                                    audioDir: audioDir,
-                                                    title: title) else {
-                completion(originalFile, summaryOut); return
-            }
-            let newName = (renamed.transcript as NSString).lastPathComponent
-            self?.onTranscriptSaved?("Titled: \(newName)")
-            completion(newName, renamed.summary)
+                                        completion: @escaping (String, String?) -> Void)
+    {
+        runTitleExtractionIfUntitled(transcript: transcript, summaryOut: summaryOut,
+                                     audioDir: cfg.audioDir.path, runner: runner,
+                                     runCommand: titleExtractionRunner,
+                                     onTitled: { [weak self] name in self?.onTranscriptSaved?("Titled: \(name)") }) { _, file, out in
+            completion(file, out)
         }
     }
 

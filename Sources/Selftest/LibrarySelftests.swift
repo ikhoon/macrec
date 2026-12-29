@@ -1412,7 +1412,73 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
                                     status: "Summary failed — not logged in")
               && librarySummarySlot(kind: .digest, hasInvocation: false, writesSummaryFile: false,
                                     hasSummary: false, phase: .running).spinning == false)
-    // Header-action wiring, driven like a user (scenario-style: the holes live in the wiring).
+    // Manual Summarize in WebWindow: stderr failure propagation + untitled auto-titling with atomic ownership.
+    do {
+        let w = WebWindow.shared
+        let savedScan = w.scanForWindow
+        let savedState = w.state
+        let savedRun = w.runSummaryCommand
+        let savedTitle = w.runTitleCommand
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macrec-web-rerun-\(UUID().uuidString)", isDirectory: true)
+        let monthDir = tmp.appendingPathComponent("2026-03", isDirectory: true)
+        try? FileManager.default.createDirectory(at: monthDir, withIntermediateDirectories: true)
+        let rawTx = monthDir.appendingPathComponent("2026-03-05-1400.md")
+        try? "# transcript\n\n[14:00:00] Me: project kickoff".write(to: rawTx, atomically: true, encoding: .utf8)
+        Pref.d.set("summary", forKey: Pref.postProcessMode)
+        Pref.d.set("", forKey: Pref.summaryOut)
+        SummaryStatus.shared.resetForTest()
+        w.scanForWindow = {
+            scanLibrary(transcriptsDir: tmp, summaryDir: tmp, dailyDir: tmp, audioDir: nil, limitDays: 3650)
+        }
+        let tx = w.scanForWindow().first?.entries.first?.url ?? rawTx
+        let sumOut = URL(fileURLWithPath: summaryOutputPath(transcriptPath: tx.path, outDir: ""))
+        w.state = WebLibraryState()
+        w.wireLibrary()
+        func page() -> String { w.pageSource?() ?? "" }
+        func pump(_ cond: () -> Bool) {
+            let deadline = Date().addingTimeInterval(2)
+            while !cond(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        }
+        // 1) Failure before `.partial` exists still surfaces captured child stderr in the web view.
+        w.runSummaryCommand = { _, done in done(1, "codex: not logged in") }
+        _ = page()
+        w.rerunSummary(transcript: tx)
+        pump { !SummaryStatus.shared.isRunning(path: tx.path) }
+        let errHTML = page()
+        let stderrSurfaced = errHTML.contains("codex: not logged in")
+            && SummaryStatus.shared.lastFailedTranscript == tx.path
+        // 2) Success on an untitled transcript holds ownership until title extraction finishes,
+        //    renames transcript+summary, and keeps selection on the renamed file.
+        var titleDone: ((Int32, String) -> Void)?
+        w.runSummaryCommand = { _, done in
+            let body = "# 2026-03-05-1400-sum\n\n" + String(repeating: "Project kickoff roadmap decision. ", count: 10)
+            try? body.write(to: sumOut, atomically: true, encoding: .utf8)
+            done(0, nil)
+        }
+        w.runTitleCommand = { _, done in titleDone = done }
+        w.rerunSummary(transcript: tx)
+        pump { titleDone != nil }
+        let heldDuringTitle = SummaryStatus.shared.isRunning(path: tx.path)
+        titleDone?(0, "Project kickoff")
+        pump { !SummaryStatus.shared.isRunning(path: tx.path) }
+        let renamedTx = monthDir.appendingPathComponent("2026-03-05-1400-Project-kickoff.md")
+        let renamedSum = monthDir.appendingPathComponent("2026-03-05-1400-Project-kickoff-sum.md")
+        let renamedHTML = page()
+        check("web window: manual Summarize surfaces stderr on failure and retitles untitled transcripts",
+              stderrSurfaced && heldDuringTitle
+                  && FileManager.default.fileExists(atPath: renamedTx.path)
+                  && FileManager.default.fileExists(atPath: renamedSum.path)
+                  && renamedHTML.contains("Project kickoff"))
+        w.scanForWindow = savedScan
+        w.state = savedState
+        w.runSummaryCommand = savedRun
+        w.runTitleCommand = savedTitle
+        SummaryStatus.shared.resetForTest()
+        Pref.d.removeObject(forKey: Pref.postProcessMode)
+        Pref.d.removeObject(forKey: Pref.summaryOut)
+        try? FileManager.default.removeItem(at: tmp)
+    }
 
     // Seek links drive the player (wiring): click → lazy-load, seek (clamped), play — muted here.
 }
