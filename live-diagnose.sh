@@ -23,6 +23,7 @@ WC=/opt/homebrew/bin/whisper-cli
 MODELS="$HOME/Library/Application Support/macrec/models"
 MODEL="${WHISPER_GGML:-$MODELS/ggml-large-v3-turbo.bin}"
 [[ -f "$MODEL" ]] || MODEL="$MODELS/ggml-large-v3.bin"
+[[ -f "$MODEL" ]] || MODEL="$HOME/whisper-models/ggml-large-v3-turbo.bin"
 
 echo "=== macrec LIVE diagnosis @ $(date '+%F %T') ==="
 echo "capture=$CAPTURE"

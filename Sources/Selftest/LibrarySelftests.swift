@@ -1180,8 +1180,9 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
             && lw.rerunStatusForTest == nil
             && lw.openEnabledForTest   // …and the selection survived the rescan via reselect
             && (ranCmd?.contains(retryTranscript.path) ?? false)
-        // A failing run before `.partial` exists: the captured child stderr still lands in the header.
+        // A failing run that leaves a `.partial` file behind: reap deletes `.partial` and stderr still wins.
         lw.runCommandForTest = { _, done in
+            try? "partial failure body".write(toFile: retryOutput.path + ".partial", atomically: true, encoding: .utf8)
             done(1, "fixture: not logged in")
         }
         lw.rerunClickForTest()
@@ -1189,12 +1190,20 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         let failed = lw.rerunStatusForTest == "Summary failed — fixture: not logged in"
             && lw.rerunButtonTitleForTest == "Re-run summary"   // retry stays one click away
             && !FileManager.default.fileExists(atPath: retryOutput.path + ".partial")   // the orphan was reaped
+        // A failing run before `.partial` exists: the captured child stderr still lands in the header.
+        lw.runCommandForTest = { _, done in
+            done(1, "fixture: stderr only")
+        }
+        lw.rerunClickForTest()
+        pump { !lw.rerunSpinningForTest && lw.rerunStatusForTest == "Summary failed — fixture: stderr only" }
+        let failedStderr = lw.rerunStatusForTest == "Summary failed — fixture: stderr only"
+            && lw.rerunButtonTitleForTest == "Re-run summary"
         check("library: Today Retry crosses AppController, opens the transcript, and starts its summary",
               readyBefore && mainStatusRouted && spinning && layoutRunning)
         check("library: Status Retry success refreshes and reselects the transcript",
               succeeded)
         check("library: a retried summary preserves the runner's failure feedback",
-              failed && SummaryStatus.shared.lastFailedTranscript == retryTranscript.path)
+              failed && failedStderr && SummaryStatus.shared.lastFailedTranscript == retryTranscript.path)
         var unavailableFeedback: String?
         lw.retryFailurePresenterForTest = { unavailableFeedback = $0 }
         let missingRetry = lw.routeSummaryRetryForTest(
@@ -1207,18 +1216,21 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         check("library: a stale Retry reports when the current mode cannot write a summary",
               !unavailableRetry && unavailableFeedback?.contains("current Post-processing settings") == true)
         Pref.d.set("summary", forKey: Pref.postProcessMode)
-        // The ENGINE's in-flight run for the same file parks the button — one registry, no second
+        // The ENGINE's in-flight run for the same real file parks the button — one registry, no second
         // racing run onto the same .partial files (review P0).
         SummaryStatus.shared.resetForTest()
         lw.resetRerunForTest()
-        lw.selectForTest(fix[0].entries[1])   // Retry rendered while idle
-        _ = SummaryStatus.shared.tryBeginRun(path: fix[0].entries[1].url.path)
+        let realEntry = LibraryEntry(day: "2026-07-19", time: "14:00", title: "retry-fixture", kind: .transcript,
+                                     url: retryTranscript, summaryURL: retryOutput, audioURL: nil)
+        lw.selectForTest(realEntry)   // Retry rendered while idle
+        _ = SummaryStatus.shared.tryBeginRun(path: retryTranscript.path)
         var racedDuringEngineRun = false
+        unavailableFeedback = nil
         lw.runCommandForTest = { _, done in racedDuringEngineRun = true; done(0, nil) }
         lw.rerunClickForTest()   // engine claimed after render: refuse and replace stale Retry with spinner
-        let engineParked = lw.rerunSpinningForTest && lw.rerunButtonTitleForTest == nil
-        SummaryStatus.shared.endRun(path: fix[0].entries[1].url.path)
-        lw.selectForTest(fix[0].entries[1])
+        let engineParked = lw.rerunSpinningForTest && lw.rerunButtonTitleForTest == nil && !racedDuringEngineRun
+        SummaryStatus.shared.endRun(path: retryTranscript.path)
+        lw.selectForTest(realEntry)
         let engineDone = lw.rerunButtonTitleForTest == "Re-run summary" && !lw.rerunSpinningForTest
         // An engine failure recorded in SummaryStatus surfaces here too — an overnight "Summary
         // failed" must be visible in the Library, not only as a long-dismissed notification.

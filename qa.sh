@@ -463,11 +463,13 @@ s13() {
   cmd+=" && { printf '# %s\\n\\n' '2026-07-19-1000-standup-sum'; cat $(printf '%q' "$out.partial"); } > $(printf '%q' "$out.partial2")"
   cmd+=" && mv $(printf '%q' "$out.partial2") $(printf '%q' "$out") && rm -f $(printf '%q' "$out.partial")"
   if PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:$PATH" /bin/zsh -lc "$cmd" >"$SCRATCH/s13.log" 2>&1; then
-    local head1; head1=$(head -1 "$out" 2>/dev/null)
-    if [[ "$head1" == "# 2026-07-19-1000-standup-sum" && -s "$out" && ! -f "$out.partial" ]]; then
+    local head1 body
+    head1=$(head -1 "$out" 2>/dev/null)
+    body=$(tail -n +3 "$out" 2>/dev/null | tr -d '[:space:]')
+    if [[ "$head1" == "# 2026-07-19-1000-standup-sum" && -n "$body" && ! -f "$out.partial" ]]; then
       pass "s13: codex wrote + promoted summary outside Git ($(wc -c < "$out" | tr -d ' ') bytes)"
     else
-      fail "s13: output malformed — head1='$head1' partial-left=$([[ -f "$out.partial" ]] && echo yes || echo no)"
+      fail "s13: output malformed — head1='$head1' body-empty=$([[ -z "$body" ]] && echo yes || echo no) partial-left=$([[ -f "$out.partial" ]] && echo yes || echo no)"
     fi
   else
     fail "s13: codex exited non-zero — $(head -3 "$SCRATCH/s13.log" | tr '\n' ' ')"

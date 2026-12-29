@@ -138,7 +138,9 @@ func translationSelftests(_ check: (String, Bool) -> Void) {
                                                  digestPath: "/t/2026-07-07.md", outPath: "/t/2026-07-07.json")
     check("post-process: codex invocations pass --skip-git-repo-check + read-only ephemeral stdin",
           [codexSum, codexDig, codexTitle, codexStruct].allSatisfy {
-              $0.contains("| \(codexExecInvocation)") && $0.contains("--skip-git-repo-check")
+              $0.contains("| codex exec ") && $0.contains("--skip-git-repo-check")
+                  && $0.contains("--ephemeral") && $0.contains("--sandbox read-only")
+                  && $0.contains("--color never") && $0.contains(" -")
           })
     // v1→v2 migration: an unset mode with a v1 command must run as .shell (upgrades must not
     // silently kill an existing pipeline); explicit modes always win.
