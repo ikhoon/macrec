@@ -9,6 +9,22 @@ func libraryDayLabel(day: String, today: String, yesterday: String) -> String {
     day == today ? "Today — \(day)" : day == yesterday ? "Yesterday — \(day)" : day
 }
 
+private enum LibrarySummaryRetryResult: Equatable {
+    case started
+    case transcriptUnavailable
+    case summaryUnavailable
+    case alreadyRunning
+}
+
+private func librarySummaryRetryFailureMessage(_ result: LibrarySummaryRetryResult) -> String? {
+    switch result {
+    case .started: return nil
+    case .transcriptUnavailable: return "The failed transcript is no longer available in Library."
+    case .summaryUnavailable: return "Summary retry is unavailable with the current Post-processing settings."
+    case .alreadyRunning: return "A summary is already running for this transcript."
+    }
+}
+
 /// One row's visual spec: a leading KIND icon (digest / meeting / audio-only read apart at a
 /// glance), the text, and trailing status icons ("summarized" sparkles, "audio kept" waveform).
 /// Pure so the icon/text decisions are selftested; the cell just materializes SF Symbols.
@@ -83,7 +99,6 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     private let liveText = NSTextView()
     private let liveHint = NSTextField(labelWithString: "Live Captions mirror — start/stop from the tray; the floating overlay stays available as a second screen.")
     private let statusPane = NSStackView()
-    private var statusActions: [HealthAction] = []
     private var statusTimer: Timer?
     /// Wired by the app: the same live health sample + action routing the Status window uses.
     var healthSample: (() -> HealthInputs)?
@@ -169,6 +184,29 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         if !selectIndexed(target), FileManager.default.fileExists(atPath: target.path) {
             renderStandalone(target)
         }
+    }
+
+    func rerunSummary(transcript: URL) {
+        show()
+        handleSummaryRetry(routeSummaryRetry(transcript: transcript))
+    }
+
+    @discardableResult
+    private func routeSummaryRetry(transcript: URL) -> LibrarySummaryRetryResult {
+        switchSection(.library)
+        guard selectIndexed(transcript) else { return .transcriptUnavailable }
+        return rerunSelectedSummary()
+    }
+
+    private func handleSummaryRetry(_ result: LibrarySummaryRetryResult) {
+        guard let message = librarySummaryRetryFailureMessage(result) else { return }
+        if let present = retryFailurePresenterForTest { present(message); return }
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Couldn't retry summary"
+        alert.informativeText = message
+        alert.beginSheetModal(for: window, completionHandler: nil)
     }
 
     /// Select the indexed row for `target` (clearing any filter FIRST so reselect's row exists) and show
@@ -669,7 +707,6 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
         guard rows != renderedStatusRows else { return }
         renderedStatusRows = rows
         statusPane.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        statusActions = []
         var lastGroup = ""
         for row in rows {
             if row.group != lastGroup {
@@ -683,15 +720,13 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             let v = makeHealthRowView(row, actionTitle: title,
                                       target: title == nil ? nil : self,
                                       action: title == nil ? nil : #selector(statusActionTapped(_:)),
-                                      tag: statusActions.count)
-            statusActions.append(row.action)
+                                      healthAction: row.action)
             statusPane.addArrangedSubview(v)
         }
     }
 
-    @objc private func statusActionTapped(_ sender: NSButton) {
-        guard sender.tag >= 0, sender.tag < statusActions.count else { return }
-        onHealthAction?(statusActions[sender.tag])
+    @objc private func statusActionTapped(_ sender: HealthActionButton) {
+        onHealthAction?(sender.healthAction)
     }
 
     /// The overlay's rendered stream, mirrored into the main window's Live pane (same text).
@@ -719,6 +754,13 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     var summaryBarHiddenForTest: Bool { summaryBar.isHidden }
     var statusTimerLiveForTest: Bool { statusTimer != nil }
     var statusRowCountForTest: Int { statusPane.arrangedSubviews.count }
+    func statusActionButtonForTest(_ action: HealthAction) -> HealthActionButton? {
+        for case let row as NSStackView in statusPane.arrangedSubviews {
+            if let button = row.arrangedSubviews.compactMap({ $0 as? HealthActionButton })
+                .first(where: { $0.healthAction == action }) { return button }
+        }
+        return nil
+    }
     var liveMirrorTextForTest: String { liveText.string }
 
     @objc private func filterChanged() { applyFilter() }
@@ -1209,12 +1251,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
             return librarySummarySlot(kind: nil, hasInvocation: false, writesSummaryFile: false,
                                       hasSummary: false, phase: .idle)
         }
-        let mode = effectivePostProcessMode(
-            rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
-            shellCmd: Pref.postProcessCommand)
-        let inv = e.kind == .transcript ? postProcessInvocationFromPrefs(transcriptPath: e.url.path) : nil
-        return librarySummarySlot(kind: e.kind, hasInvocation: inv != nil,
-                                  writesSummaryFile: postProcessWritesSummaryFile(mode),
+        let plan = e.kind == .transcript ? postProcessPlanFromPrefs(transcriptPath: e.url.path) : nil
+        return librarySummarySlot(kind: e.kind, hasInvocation: plan != nil,
+                                  writesSummaryFile: plan?.mode == .summary,
                                   hasSummary: e.summaryURL != nil,
                                   phase: currentPhase(for: e))
     }
@@ -1226,57 +1265,73 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     private func currentPhase(for e: LibraryEntry) -> LibraryRerunPhase {
         if SummaryStatus.shared.isRunning(path: e.url.path) { return .running }   // any runner, any surface
         if let p = rerunPhase[e.url] { return p }
-        if case .failed(let file, _, let reason) = SummaryStatus.shared.current,
-           file == e.url.lastPathComponent { return .failed(reason ?? "see the log") }
+        let summary = SummaryStatus.shared.snapshot
+        if case .failed(_, _, let reason) = summary.0, let failed = summary.2,
+           URL(fileURLWithPath: failed).standardizedFileURL == e.url.standardizedFileURL {
+            return .failed(reason ?? "see the log")
+        }
         return .idle
     }
 
     /// Test seam: selftests inject a stub so the wiring is driven without spawning a real agent CLI
     /// (a test that runs the machine's `claude` fails on someone else's machine). nil = the real runner.
-    var runCommandForTest: ((String, @escaping (Int32) -> Void) -> Void)?
+    var runCommandForTest: ((String, @escaping (Int32, String?) -> Void) -> Void)?
+    var retryFailurePresenterForTest: ((String) -> Void)?
 
     @objc private func rerunClicked() {
-        guard let e = selected, e.kind == .transcript, rerunPhase[e.url] != .running else { return }
+        handleSummaryRetry(rerunSelectedSummary())
+    }
+
+    @discardableResult
+    private func rerunSelectedSummary() -> LibrarySummaryRetryResult {
+        guard let e = selected, e.kind == .transcript else { return .summaryUnavailable }
+        guard rerunPhase[e.url] != .running else { applyHeaderActions(); return .alreadyRunning }
+        guard FileManager.default.fileExists(atPath: e.url.path) else {
+            applyHeaderActions()
+            return .transcriptUnavailable
+        }
         // Re-derive at click time: prefs may have changed since the header was drawn, and the
         // ENGINE may have started its own run for this file (registry) — a stale button re-hides
         // or re-derives the slot instead of dead-ending or racing onto the same .partial files.
-        let mode = effectivePostProcessMode(
-            rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
-            shellCmd: Pref.postProcessCommand)
-        guard !SummaryStatus.shared.isRunning(path: e.url.path),
-              postProcessWritesSummaryFile(mode),
-              let cmd = postProcessInvocationFromPrefs(transcriptPath: e.url.path) else {
+        guard let plan = postProcessPlanFromPrefs(transcriptPath: e.url.path), plan.mode == .summary,
+              let out = plan.output else {
             applyHeaderActions()
-            return
+            return .summaryUnavailable
         }
         let target = e.url
+        guard SummaryStatus.shared.tryBeginRun(path: target.path) else {
+            applyHeaderActions()
+            return .alreadyRunning
+        }
         let file = target.lastPathComponent
-        let out = summaryOutputPath(transcriptPath: target.path,
-                                    outDir: Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT"))
         rerunPhase[target] = .running
         applyHeaderActions()
-        SummaryStatus.shared.started(file)   // the tray row mirrors the run, like an automatic one
-        SummaryStatus.shared.beginRun(path: target.path)
-        let run = runCommandForTest ?? { c, done in runPostProcessCommand(c, completion: done) }
-        run(cmd) { [weak self] status in
-            DispatchQueue.main.async { self?.rerunFinished(target: target, file: file, out: out, status: status) }
+        SummaryStatus.shared.started(file, path: target.path)   // the tray row mirrors the run
+        let run = runCommandForTest ?? { c, done in runPostProcessCommandWithFailure(c, completion: done) }
+        run(plan.command) { [weak self] status, processOutput in
+            DispatchQueue.main.async {
+                self?.rerunFinished(target: target, file: file, out: out,
+                                    status: status, processOutput: processOutput)
+            }
         }
+        return .started
     }
 
-    private func rerunFinished(target: URL, file: String, out: String, status: Int32) {
-        SummaryStatus.shared.endRun(path: target.path)
+    private func rerunFinished(target: URL, file: String, out: String, status: Int32,
+                               processOutput: String?) {
         if status == 0 {
             rerunPhase[target] = nil
-            SummaryStatus.shared.finished(file, at: Date(), output: out)
+            SummaryStatus.shared.finishedRun(path: target.path, file: file, at: Date(), output: out)
             // The fresh summary must show up: rescan, then re-select the same file — the selected
             // VALUE is stale (it just gained a summaryURL) and would otherwise clear the preview.
             let wasSelected = selected?.url == target
             refresh()
             if wasSelected { reselect(url: target, kind: .transcript) }
         } else {
-            let why = reapFailedPostProcess(outPath: out) ?? "exit \(status)"
+            let why = postProcessFailureReason(outPath: out, processOutput: processOutput, status: status)
             rerunPhase[target] = .failed(why)
-            SummaryStatus.shared.failed(file, at: Date(), reason: why)
+            SummaryStatus.shared.failedRun(path: target.path, file: file, at: Date(), reason: why,
+                                           transcript: target.path)
             elog("library: re-run summary exited \(status) for \(file) — \(why)")
             applyHeaderActions()
         }
@@ -1833,6 +1888,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     var exportEnabledForTest: Bool { exportBtn.isEnabled }
     var rerunButtonTitleForTest: String? { rerunBtn.isHidden ? nil : rerunBtn.title }
     var rerunSpinningForTest: Bool { !rerunSpinner.isHidden }
+    var windowVisibleForTest: Bool { window?.isVisible == true }
     var rerunStatusForTest: String? { rerunStatus.isHidden ? nil : rerunStatus.stringValue }
 
     /// Alignment guard (the day-header-shifted-right bug): how far the DAY-header text is inset from
@@ -1854,6 +1910,12 @@ final class LibraryWindow: NSObject, NSWindowDelegate, NSOutlineViewDataSource, 
     var playerTimeForTest: Double { player?.currentTime ?? -1 }
     var playerPlayingForTest: Bool { player?.isPlaying ?? false }
     func rerunClickForTest() { rerunClicked() }
+    func routeSummaryRetryForTest(_ transcript: URL) -> Bool {
+        refresh()
+        let result = routeSummaryRetry(transcript: transcript)
+        handleSummaryRetry(result)
+        return result == .started
+    }
     func resetRerunForTest() { rerunPhase.removeAll() }
     func mutePlayerForTest() { player?.volume = 0 }
     func clickLinkForTest(_ link: Any) -> Bool { handleDocumentLink(link) }

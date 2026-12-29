@@ -2,6 +2,10 @@ import AppKit
 
 // MARK: - shared health-row rendering (the Status window + the main window's Status pane)
 
+final class HealthActionButton: NSButton {
+    var healthAction: HealthAction = .none
+}
+
 /// The traffic-light color for a health level — one mapping, every surface.
 func healthLevelColor(_ level: HealthLevel) -> NSColor {
     switch level {
@@ -27,7 +31,7 @@ func healthActionTitle(_ action: HealthAction) -> String? {
 /// One health row: status dot + title + wrapped detail + an optional action button. Shared so the
 /// Status window and the main window's Status pane can never drift apart visually.
 func makeHealthRowView(_ row: HealthRow, actionTitle: String?, target: AnyObject?, action: Selector?,
-                       tag: Int = -1) -> NSView {
+                       healthAction: HealthAction = .none) -> NSView {
     let dot = NSView()
     dot.wantsLayer = true
     dot.translatesAutoresizingMaskIntoConstraints = false
@@ -49,8 +53,8 @@ func makeHealthRowView(_ row: HealthRow, actionTitle: String?, target: AnyObject
 
     let views: [NSView]
     if let actionTitle, let target, let action {
-        let b = NSButton(title: actionTitle, target: target, action: action)
-        b.tag = tag
+        let b = HealthActionButton(title: actionTitle, target: target, action: action)
+        b.healthAction = healthAction
         b.bezelStyle = .rounded
         b.controlSize = .small
         b.setContentHuggingPriority(.required, for: .horizontal)

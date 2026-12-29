@@ -53,6 +53,12 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     check("library: roots expand ~ symmetrically (typed ~/dir isn't scanned literally)",
           !libraryRoots(transcripts: "~/t", summaryOut: "~/s", dailyOut: "", audioDir: "").summaries.hasPrefix("~")
               && libraryRoots(transcripts: "/abs", summaryOut: "", dailyOut: "", audioDir: "").summaries == "/abs")
+    check("library: Retry is routeable only for a transcript the configured scan can index",
+          libraryCanIndexTranscript(path: "/tx/2026-03/2026-03-02-1400.md", transcriptsDir: "/tx")
+              && libraryCanIndexTranscript(path: "/tx/2026-03-02-1400.md", transcriptsDir: "/tx")
+              && !libraryCanIndexTranscript(path: "/old/2026-03/2026-03-02-1400.md", transcriptsDir: "/tx")
+              && !libraryCanIndexTranscript(path: "/tx/2026-03/deeper/2026-03-02-1400.md", transcriptsDir: "/tx")
+              && !libraryCanIndexTranscript(path: "/tx/2026-03/notes.md", transcriptsDir: "/tx"))
     // WIRING (dead-affordance lesson): the tray summary row drives the REAL show(selecting:) logic to
     // land its right pane ON the summary AND on the digest (a distinct picker-hidden branch) — not just
     // the pure matcher. Both fixture rows have no file on disk, so they must resolve via the index.
@@ -365,6 +371,34 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     LibraryWindow.shared.healthSample = nil
     check("main window: nav swaps Live/Library/Status panes with real content",
           statusRows > todayHealth(healthFix).count / 2 && statusShown && liveShown && backToLib && replayed)
+
+    // A 1 Hz refresh can replace failure B with failure C while the old Retry button is still under
+    // the pointer. The retained button must dispatch the transcript it visibly represented, not an
+    // action looked up by its old position in the new rows.
+    let firstRetry = "/tmp/macrec-selftest-retry-first.md"
+    let secondRetry = "/tmp/macrec-selftest-retry-second.md"
+    let retryStamp = Date(timeIntervalSince1970: 1_700_000_000)
+    var retryHealth = healthFix
+    retryHealth.summary = .failed("first.md", retryStamp, reason: "boom")
+    retryHealth.summaryFailedTranscript = firstRetry
+    retryHealth.summaryRetryable = true
+    var routedStatusAction = HealthAction.none
+    LibraryWindow.shared.healthSample = { retryHealth }
+    LibraryWindow.shared.onHealthAction = { routedStatusAction = $0 }
+    LibraryWindow.shared.switchSectionForTest(.status)
+    let retainedRetryButton = LibraryWindow.shared.statusActionButtonForTest(.retrySummary(transcript: firstRetry))
+    retryHealth.summary = .failed("second.md", retryStamp, reason: "boom again")
+    retryHealth.summaryFailedTranscript = secondRetry
+    RunLoop.main.run(until: Date().addingTimeInterval(1.3))
+    let refreshedRetryButton = LibraryWindow.shared.statusActionButtonForTest(.retrySummary(transcript: secondRetry))
+    retainedRetryButton?.performClick(nil)
+    LibraryWindow.shared.switchSectionForTest(.library)
+    LibraryWindow.shared.healthSample = nil
+    LibraryWindow.shared.onHealthAction = nil
+    check("main window: a retained Status button dispatches the action that rendered it",
+          retainedRetryButton != nil && refreshedRetryButton != nil
+              && routedStatusAction == .retrySummary(transcript: firstRetry))
+
     // The nav round-trip regression: with an audio row selected, leave Library and come back — the
     // player bar must re-derive from the selection, not latch the force-hidden state forever.
     LibraryWindow.shared.selectForTest(libraryFixtureDays()[0].entries[1])   // has audioURL
@@ -1100,7 +1134,14 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         // like the real disk would) and re-finds the user's row — proving reselect, not merely
         // that the selection was never at risk (review: the old fixture never changed).
         SummaryStatus.shared.resetForTest()
+        let retryTranscript = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("library-retry-\(UUID().uuidString).md")
+        try? "# transcript\n\n[14:00:00] Me: project kickoff".write(
+            to: retryTranscript, atomically: true, encoding: .utf8)
+        let retryOutput = URL(fileURLWithPath: summaryOutputPath(
+            transcriptPath: retryTranscript.path, outDir: Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT")))
         var noSum = libraryFixtureDays()
+        noSum[0].entries[1].url = retryTranscript
         noSum[0].entries[1].summaryURL = nil
         lw.setFixtureForTest(noSum)
         lw.refresh()
@@ -1109,54 +1150,110 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         var ranCmd: String?
         lw.runCommandForTest = { cmd, done in
             ranCmd = cmd
-            lw.setFixtureForTest(libraryFixtureDays())   // the summary "appears on disk"
-            done(0)
+            try? "# summary\n\nDecision: proceed".write(to: retryOutput, atomically: true, encoding: .utf8)
+            var completed = noSum
+            completed[0].entries[1].summaryURL = retryOutput
+            lw.setFixtureForTest(completed)   // the summary appears on disk and in the next scan
+            done(0, nil)
         }
-        lw.rerunClickForTest()
-        let spinning = lw.rerunSpinningForTest && lw.rerunButtonTitleForTest == nil
+        lw.switchSectionForTest(.status)
+        let today = TodayWindow.shared
+        let controller = AppController()
+        var mainStatusRoute: URL?
+        controller.summaryRetryRouteForTest = { mainStatusRoute = $0 }
+        controller.performHealthActionForTest(.retrySummary(transcript: retryTranscript.path))
+        let mainStatusRouted = mainStatusRoute?.standardizedFileURL == retryTranscript.standardizedFileURL
+        var libraryRouteStarted = false
+        controller.summaryRetryRouteForTest = { libraryRouteStarted = lw.routeSummaryRetryForTest($0) }
+        controller.wireSummaryRetryForTest(to: today)
+        today.loadFixtureForTest([HealthRow(group: "Pipeline", title: "Summary FAILED", detail: "retry",
+                                                   level: .bad, action: .retrySummary(transcript: retryTranscript.path))])
+        let routedRetry = today.clickActionForTest(rowTitle: "Summary FAILED") && libraryRouteStarted
+        today.onRetrySummary = nil
+        let spinning = routedRetry && lw.section == .library
+            && lw.selectedURLForTest == noSum[0].entries[1].url
+            && lw.rerunSpinningForTest && lw.rerunButtonTitleForTest == nil
             && lw.rerunStatusForTest == "Summarizing…"
         let layoutRunning = lw.layoutIssues().isEmpty   // the spinner is walked by the guard now
         pump { !lw.rerunSpinningForTest }
         let succeeded = lw.rerunButtonTitleForTest == "Re-run summary"   // fresh entry HAS a summary
             && lw.rerunStatusForTest == nil
             && lw.openEnabledForTest   // …and the selection survived the rescan via reselect
-            && (ranCmd?.contains("library-fixture") ?? false)
-        // A failing run: the reason (the runner's own words, from its .partial) lands in the header.
-        let out = summaryOutputPath(transcriptPath: fix[0].entries[1].url.path, outDir: "")
+            && (ranCmd?.contains(retryTranscript.path) ?? false)
+        // A failing run that leaves a `.partial` file behind: reap deletes `.partial` and stderr still wins.
         lw.runCommandForTest = { _, done in
-            try? "fixture: not logged in".write(toFile: out + ".partial", atomically: true, encoding: .utf8)
-            done(1)
+            try? "partial failure body".write(toFile: retryOutput.path + ".partial", atomically: true, encoding: .utf8)
+            done(1, "fixture: not logged in")
         }
         lw.rerunClickForTest()
         pump { !lw.rerunSpinningForTest && lw.rerunStatusForTest != nil }
         let failed = lw.rerunStatusForTest == "Summary failed — fixture: not logged in"
             && lw.rerunButtonTitleForTest == "Re-run summary"   // retry stays one click away
-            && !FileManager.default.fileExists(atPath: out + ".partial")   // the orphan was reaped
-        check("library: re-run summary — spinner while running, refresh re-finds the row, failure names the reason",
-              readyBefore && spinning && layoutRunning && succeeded && failed)
-        // The ENGINE's in-flight run for the same file parks the button — one registry, no second
+            && !FileManager.default.fileExists(atPath: retryOutput.path + ".partial")   // the orphan was reaped
+        // A failing run before `.partial` exists: the captured child stderr still lands in the header.
+        lw.runCommandForTest = { _, done in
+            done(1, "fixture: stderr only")
+        }
+        lw.rerunClickForTest()
+        pump { !lw.rerunSpinningForTest && lw.rerunStatusForTest == "Summary failed — fixture: stderr only" }
+        let failedStderr = lw.rerunStatusForTest == "Summary failed — fixture: stderr only"
+            && lw.rerunButtonTitleForTest == "Re-run summary"
+        check("library: Today Retry crosses AppController, opens the transcript, and starts its summary",
+              readyBefore && mainStatusRouted && spinning && layoutRunning)
+        check("library: Status Retry success refreshes and reselects the transcript",
+              succeeded)
+        check("library: a retried summary preserves the runner's failure feedback",
+              failed && failedStderr && SummaryStatus.shared.lastFailedTranscript == retryTranscript.path)
+        var unavailableFeedback: String?
+        lw.retryFailurePresenterForTest = { unavailableFeedback = $0 }
+        let missingRetry = lw.routeSummaryRetryForTest(
+            URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("missing-summary.md"))
+        check("library: a stale Retry reports that its transcript is unavailable",
+              !missingRetry && unavailableFeedback?.contains("no longer available") == true)
+        unavailableFeedback = nil
+        Pref.d.set("shell", forKey: Pref.postProcessMode)
+        let unavailableRetry = lw.routeSummaryRetryForTest(retryTranscript)
+        check("library: a stale Retry reports when the current mode cannot write a summary",
+              !unavailableRetry && unavailableFeedback?.contains("current Post-processing settings") == true)
+        Pref.d.set("summary", forKey: Pref.postProcessMode)
+        // The ENGINE's in-flight run for the same real file parks the button — one registry, no second
         // racing run onto the same .partial files (review P0).
         SummaryStatus.shared.resetForTest()
         lw.resetRerunForTest()
-        SummaryStatus.shared.beginRun(path: fix[0].entries[1].url.path)
-        lw.selectForTest(fix[0].entries[1])
-        let engineParked = lw.rerunSpinningForTest && lw.rerunButtonTitleForTest == nil
+        let realEntry = LibraryEntry(day: "2026-07-19", time: "14:00", title: "retry-fixture", kind: .transcript,
+                                     url: retryTranscript, summaryURL: retryOutput, audioURL: nil)
+        lw.selectForTest(realEntry)   // Retry rendered while idle
+        _ = SummaryStatus.shared.tryBeginRun(path: retryTranscript.path)
         var racedDuringEngineRun = false
-        lw.runCommandForTest = { _, done in racedDuringEngineRun = true; done(0) }
-        lw.rerunClickForTest()   // must refuse — the engine already owns this file
-        SummaryStatus.shared.endRun(path: fix[0].entries[1].url.path)
-        lw.selectForTest(fix[0].entries[1])
+        unavailableFeedback = nil
+        lw.runCommandForTest = { _, done in racedDuringEngineRun = true; done(0, nil) }
+        lw.rerunClickForTest()   // engine claimed after render: refuse and replace stale Retry with spinner
+        let engineParked = lw.rerunSpinningForTest && lw.rerunButtonTitleForTest == nil && !racedDuringEngineRun
+        SummaryStatus.shared.endRun(path: retryTranscript.path)
+        lw.selectForTest(realEntry)
         let engineDone = lw.rerunButtonTitleForTest == "Re-run summary" && !lw.rerunSpinningForTest
         // An engine failure recorded in SummaryStatus surfaces here too — an overnight "Summary
         // failed" must be visible in the Library, not only as a long-dismissed notification.
-        SummaryStatus.shared.failed(fix[0].entries[1].url.lastPathComponent, at: Date(), reason: "no runner")
+        SummaryStatus.shared.failed(fix[0].entries[1].url.lastPathComponent, at: Date(), reason: "wrong row",
+                                    transcript: "/other/\(fix[0].entries[1].url.lastPathComponent)")
+        lw.selectForTest(fix[0].entries[1])
+        let sameNameWrongPathHidden = lw.rerunStatusForTest == nil
+        SummaryStatus.shared.failed(fix[0].entries[1].url.lastPathComponent, at: Date(), reason: "no runner",
+                                    transcript: fix[0].entries[1].url.path)
         lw.selectForTest(fix[0].entries[1])
         let engineFailShown = lw.rerunStatusForTest == "Summary failed — no runner"
         check("library: the engine's run parks the button; its failure surfaces in the header",
-              engineParked && !racedDuringEngineRun && engineDone && engineFailShown)
+              engineParked && !racedDuringEngineRun && engineDone && sameNameWrongPathHidden && engineFailShown)
+        try? FileManager.default.removeItem(at: retryTranscript)
+        unavailableFeedback = nil
+        let vanishedAfterScan = lw.routeSummaryRetryForTest(retryTranscript)
+        check("library: Retry rechecks a transcript that vanished after it was indexed",
+              !vanishedAfterScan && unavailableFeedback?.contains("no longer available") == true)
         lw.runCommandForTest = nil
+        lw.retryFailurePresenterForTest = nil
         lw.resetRerunForTest()
         SummaryStatus.shared.resetForTest()
+        try? FileManager.default.removeItem(at: retryOutput)
         Pref.d.removeObject(forKey: Pref.postProcessMode)
     }
     // Seek links drive the player (wiring): click → lazy-load, seek (clamped), play — muted here.

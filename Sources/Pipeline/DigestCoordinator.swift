@@ -13,8 +13,10 @@ final class DigestCoordinator {
     var now: () -> Date = { Date() }
     /// The runner — production spawns the real login-shell command; scenarios substitute an
     /// instant fake. The completion must be called exactly once with the exit status.
-    var run: (String, @escaping (Int32) -> Void) -> Void = { cmd, done in
-        runPostProcessCommand(cmd) { status in DispatchQueue.main.async { done(status) } }
+    var run: (String, @escaping (Int32, String?) -> Void) -> Void = { cmd, done in
+        runPostProcessCommandWithFailure(cmd) { status, output in
+            DispatchQueue.main.async { done(status, output) }
+        }
     }
 
     private(set) var inFlight = false
@@ -78,10 +80,11 @@ final class DigestCoordinator {
         guard let cmd = dailyDigestInvocation(runner: runner, prompt: prompt,
                                               inputs: inputs, outPath: out) else { retire(.nothingToDo); return }
         elog("digest: \(day) — \(inputs.count) inputs → \(out)")
-        SummaryStatus.shared.started("daily digest \(day)")
+        let statusPath = "digest:\(day)"
+        SummaryStatus.shared.started("daily digest \(day)", path: statusPath)
         launched = true
         spawnCount += 1
-        run(cmd) { [weak self] status in
+        run(cmd) { [weak self] status, processOutput in
             guard let self else { return }
             defer { self.inFlight = false }
             if status == 0 {
@@ -89,21 +92,22 @@ final class DigestCoordinator {
                 elog("digest: \(day) finished (exit 0)")
                 if digestMarksDayDone(.wrote) { Pref.d.set(day, forKey: Pref.dailyDigestLastRun) }
                 self.failures = 0; self.nextAttempt = .distantPast
-                SummaryStatus.shared.finished("daily digest \(day)", at: self.now(), output: out)
+                SummaryStatus.shared.finishedRun(path: statusPath, file: "daily digest \(day)",
+                                                 at: self.now(), output: out)
                 Notifier.push(title: "Daily digest ready", body: "\(day) — \(inputs.count) meetings", filePath: out)
                 self.writeStructuredSidecar(day: day, digestPath: out, runner: runner)
             } else {
-                let why = reapFailedPostProcess(outPath: out)
+                let why = postProcessFailureReason(outPath: out, processOutput: processOutput, status: status)
                 self.failures += 1
                 let delay = digestRetryDelay(afterFailures: self.failures)
                 self.nextAttempt = self.now().addingTimeInterval(delay)
                 // The reason belongs in the LOG too, not only in a notification the user may miss.
-                elog("digest: \(day) failed (exit \(status))" + (why.map { " — \($0)" } ?? " — no output")
+                elog("digest: \(day) failed (exit \(status)) — \(why)"
                     + " — retry #\(self.failures) in \(Int(delay / 60)) min")
-                SummaryStatus.shared.failed("daily digest \(day)", at: self.now(), reason: why)
+                SummaryStatus.shared.failedRun(path: statusPath, file: "daily digest \(day)",
+                                               at: self.now(), reason: why, transcript: nil)
                 if digestShouldNotifyFailure(consecutiveFailures: self.failures) {
-                    Notifier.push(title: "Daily digest failed",
-                                  body: why ?? "The summary command exited with code \(status) — check Settings › Summaries.")
+                    Notifier.push(title: "Daily digest failed", body: why)
                 }
             }
         }
@@ -121,7 +125,7 @@ final class DigestCoordinator {
         // run rewrites it below.
         try? FileManager.default.removeItem(atPath: out)
         let cmd = structuredDigestInvocation(runner: runner, day: day, digestPath: digestPath, outPath: out)
-        run(cmd) { status in
+        run(cmd) { status, _ in
             let partial = out + ".partial"
             defer { try? FileManager.default.removeItem(atPath: partial) }
             // Bounded read — a wedged runner can stream megabytes before dying (as reapFailedPostProcess

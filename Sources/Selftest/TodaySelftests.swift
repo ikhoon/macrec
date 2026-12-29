@@ -54,9 +54,18 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     // Summary FAILED surfaces the runner's own reason + a Retry (the silent-post-process incident).
     var failed = ok
     failed.summary = .failed("2026-07-19-1400.md", dateAt(hour: 14, minute: 5), reason: "Not logged in")
+    failed.summaryFailedTranscript = "/tx/2026-07/2026-07-19-1400.md"
+    failed.summaryRetryable = true
     let fRow = todayHealth(failed).first { $0.title == "Summary FAILED" }
-    check("today: a failed summary shows the reason and a Retry",
-          fRow?.level == .bad && fRow?.detail.contains("Not logged in") == true && fRow?.action == .retrySummary)
+    var failedWithoutTarget = failed
+    failedWithoutTarget.summaryFailedTranscript = ""
+    var failedInShellMode = failed
+    failedInShellMode.summaryRetryable = false
+    check("today: a failed summary offers Retry for the failed transcript only",
+          fRow?.level == .bad && fRow?.detail.contains("Not logged in") == true
+              && fRow?.action == .retrySummary(transcript: "/tx/2026-07/2026-07-19-1400.md")
+              && todayHealth(failedWithoutTarget).first { $0.title == "Summary FAILED" }?.action == HealthAction.none
+              && todayHealth(failedInShellMode).first { $0.title == "Summary FAILED" }?.action == HealthAction.none)
 
     // A runner that isn't on PATH is bad even while idle.
     var noRunner = ok; noRunner.runnerResolved = false
@@ -102,12 +111,17 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     // input that exercises Test / Grant / Retry / no-button together.
     var mix = ok; mix.captureTest = .silent; mix.calendarGranted = false
     mix.summary = .failed("x.md", dateAt(hour: 14, minute: 0), reason: "Not logged in")
+    mix.summaryFailedTranscript = "/tx/2026-07/x.md"
+    mix.summaryRetryable = true
     mix.outageSeconds = 18 * 3600   // #27: a past outage row must render an "Open log" button, not a dead end
     mix.capturedSilenceToday = true // dropped-metric: a "Recorded silence earlier" row must also open the log
     mix.tapFallbackToday = true     // #181: the fallback row must open the log too
     mix.notificationsDenied = true  // #33: a "Notifications off" row must render a Settings… deep-link
     let tw = TodayWindow.shared
     tw.loadFixtureForTest(todayHealth(mix))
+    var retriedTranscript: String?
+    tw.onRetrySummary = { retriedTranscript = $0 }
+    let retryClicked = tw.clickActionForTest(rowTitle: "Summary FAILED")
     let issues = tw.layoutIssues() + tw.layoutIssuesAtMinSize()
     check("today: window renders rows cleanly at default and min size, maps actions to buttons",
           issues.isEmpty
@@ -117,7 +131,18 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
               && tw.actionButtonTitleForTest(rowTitle: "Recorder was down earlier") == "Open log"   // not a dead affordance
               && tw.actionButtonTitleForTest(rowTitle: "Recorded silence earlier") == "Open log"    // dropped-metric row
               && tw.actionButtonTitleForTest(rowTitle: "Notifications") == "Settings…"              // #33 deep-link
-              && tw.actionButtonTitleForTest(rowTitle: "Microphone") == nil)   // granted → no button
+              && tw.actionButtonTitleForTest(rowTitle: "Microphone") == nil   // granted → no button
+              && retryClicked && retriedTranscript == "/tx/2026-07/x.md")
+    let oldRetryButton = tw.actionButtonForTest(rowTitle: "Summary FAILED")
+    var newerMix = mix
+    newerMix.summaryFailedTranscript = "/tx/2026-07/newer.md"
+    tw.loadFixtureForTest(todayHealth(newerMix))   // timer rebuilds while the old button is still tracking
+    retriedTranscript = nil
+    oldRetryButton?.performClick(nil)
+    check("today: a retained Retry button keeps its own transcript across a 1 Hz rebuild",
+          oldRetryButton != nil && retriedTranscript == "/tx/2026-07/x.md")
+    tw.loadFixtureForTest(todayHealth(mix))
+    tw.onRetrySummary = nil
     // The stretch regression (user: "가로로만 겁내 길어"): a single-line detail label's intrinsic width
     // (priority > 500) made the onscreen window GROW to the longest sentence (~950 pt). The headless
     // guard pins the cause: the mix fixture's outage detail — the longest line — must actually WRAP
@@ -139,7 +164,8 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     let notRec = HealthRow(group: "Capture", title: "Not recording", detail: "The engine isn't capturing.", level: .bad, action: .none)
     let toolBad = HealthRow(group: "Pipeline", title: "whisper-cli", detail: "Not found on PATH.", level: .bad, action: .openSettings(pane: "Transcripts"))
     let micBad = HealthRow(group: "Permissions", title: "Microphone", detail: "Denied.", level: .bad, action: .grantPermissions, suppressBackgroundAlert: true)
-    let sumFail = HealthRow(group: "Pipeline", title: "Summary FAILED", detail: "x — boom", level: .bad, action: .retrySummary, suppressBackgroundAlert: true)
+    let sumFail = HealthRow(group: "Pipeline", title: "Summary FAILED", detail: "x — boom", level: .bad,
+                            action: .retrySummary(transcript: "/tx/x.md"), suppressBackgroundAlert: true)
     let paused = HealthRow(group: "Capture", title: "Paused", detail: "Recording is paused.", level: .warn, action: .none)
     let all = [notRec, toolBad, micBad, sumFail, paused]
     let (t1, bad1, al1) = healthAlerts(rows: all, lastBad: [], alerted: [])              // first sight: debounce holds

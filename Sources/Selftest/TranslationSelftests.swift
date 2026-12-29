@@ -131,8 +131,17 @@ func translationSelftests(_ check: (String, Bool) -> Void) {
           && sumCmd.hasSuffix("&& rm -f '/t/a b'\\''s-sum.md.partial'"))
     check("post-process: gemini summary template",
           inv(.summary, .gemini)?.contains("gemini -p 'P'") == true)
-    check("post-process: codex pipes prompt+transcript via stdin",
-          inv(.summary, .codex)?.contains("| codex exec -") == true)
+    let codexSum = inv(.summary, .codex) ?? ""
+    let codexDig = dailyDigestInvocation(runner: .codex, prompt: "P", inputs: ["/t/a.md"], outPath: "/t/2026-07-07.md") ?? ""
+    let codexTitle = titleExtractionInvocation(runner: .codex, summaryPath: "/t/a-sum.md")
+    let codexStruct = structuredDigestInvocation(runner: .codex, day: "2026-07-07",
+                                                 digestPath: "/t/2026-07-07.md", outPath: "/t/2026-07-07.json")
+    check("post-process: codex invocations pass --skip-git-repo-check + read-only ephemeral stdin",
+          [codexSum, codexDig, codexTitle, codexStruct].allSatisfy {
+              $0.contains("| codex exec ") && $0.contains("--skip-git-repo-check")
+                  && $0.contains("--ephemeral") && $0.contains("--sandbox read-only")
+                  && $0.contains("--color never") && $0.contains(" -")
+          })
     // v1→v2 migration: an unset mode with a v1 command must run as .shell (upgrades must not
     // silently kill an existing pipeline); explicit modes always win.
     check("post-process: v1 hook migrates to shell mode",

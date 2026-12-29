@@ -92,6 +92,7 @@ weak state-machine / feedback discipline. Software is hard to build and easy to 
   silent failures, UI bound to real state, a regression test per fix. `AGENTS.md §3` is the checklist.
 - **Drive it, don't just build it.** The iron rule above is binding: snapshot AND exercise every
   control; reach every state. If only the maintainer is finding the bugs, QA didn't happen.
-- **Review before done.** After implementing, run the multi-agent review protocol (`AGENTS.md §4`)
-  — **5 perspectives, whatever the change size** (tokens are the budget) — then fix what it finds.
+- **Review before done.** After implementing, run the structured review protocol (`AGENTS.md §4`)
+  directly in the main session by default (spawn parallel review subagents only when explicitly
+  requested) — observe the real output/snapshots, then fix what it finds.
 - **Quality over cadence.** Ship only what holds up to the above. Releases are earned, not scheduled.
