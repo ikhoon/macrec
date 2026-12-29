@@ -1464,13 +1464,21 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
         w.rerunSummary(transcript: tx)
         pump { titleDone != nil }
         let heldDuringTitle = SummaryStatus.shared.isRunning(path: tx.path)
+            && SummaryStatus.shared.startedAt(path: tx.path) != nil
+        let namingHTML = page()
+        let showsProgress = namingHTML.contains("class=\"spin\"")
+            && namingHTML.contains("class=\"sprog\"")
+            && namingHTML.contains(t("Naming…"))
+            && WebChrome.summaryProgressLabel(stage: "Summarizing…", elapsedSeconds: 14) == "\(t("Summarizing…")) · 0:14"
+            && WebChrome.summaryProgressLabel(stage: "Naming…", elapsedSeconds: nil) == t("Naming…")
         titleDone?(0, "Project kickoff")
         pump { !SummaryStatus.shared.isRunning(path: tx.path) }
         let renamedTx = monthDir.appendingPathComponent("2026-03-05-1400-Project-kickoff.md")
         let renamedSum = monthDir.appendingPathComponent("2026-03-05-1400-Project-kickoff-sum.md")
         let renamedHTML = page()
-        check("web window: manual Summarize surfaces stderr on failure and retitles untitled transcripts",
-              stderrSurfaced && heldDuringTitle
+        check("web window: manual Summarize surfaces stderr on failure, shows progress, and retitles untitled transcripts",
+              stderrSurfaced && heldDuringTitle && showsProgress
+                  && SummaryStatus.shared.startedAt(path: tx.path) == nil
                   && FileManager.default.fileExists(atPath: renamedTx.path)
                   && FileManager.default.fileExists(atPath: renamedSum.path)
                   && renamedHTML.contains("Project kickoff"))
