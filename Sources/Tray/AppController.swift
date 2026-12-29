@@ -928,7 +928,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func wireMainWindowHealth() {
         WebWindow.shared.healthSample = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
         WebWindow.shared.scanForWindow = { scanRealLibrary() }
-        WebWindow.shared.runSummaryCommand = { cmd, done in runPostProcessCommand(cmd, completion: done) }
+        WebWindow.shared.runSummaryCommand = { cmd, done in runPostProcessCommandWithFailure(cmd, completion: done) }
         WebWindow.shared.wireLibrary()
         if #available(macOS 26, *) {
             WebWindow.shared.liveIsActive = { LiveCaptions.shared.active }
