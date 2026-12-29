@@ -377,7 +377,7 @@ enum WebChrome {
     static func rail(section: String, capture: (title: String, level: String)?) -> String {
         // 위는 가는 곳(라이브·라이브러리), 아래는 이 앱의 형편(상태·녹음 표시). 성격이 달라서
         // 한 줄로 붙여 두면 셋 중 어느 것이 목적지인지 흐려진다.
-        let items = [("live", t("Live captions"), icon.wave), ("library", t("Library"), icon.stack)]
+        let items = [("live", t("Live captions"), Icon.wave), ("library", t("Library"), Icon.stack)]
         let navs = items.map { id, label, svg in
             "<a class=\"nav\(section == id ? " on" : "")\" href=\"macrec-go:\(id)\" title=\"\(esc(label))\" "
                 + "aria-label=\"\(esc(label))\">\(svg)</a>"
@@ -388,9 +388,9 @@ enum WebChrome {
         let foot = """
         <div class="railfoot">\(dot)
           <a class="nav\(section == "view" ? " on" : "")" href="macrec-go:view" title="\(t("View"))"
-             aria-label="\(t("View"))">\(icon.gear)</a>
+             aria-label="\(t("View"))">\(Icon.gear)</a>
           <a class="nav\(section == "status" ? " on" : "")" href="macrec-go:status" title="\(t("Status"))"
-             aria-label="\(t("Status"))">\(icon.pulse)</a>
+             aria-label="\(t("Status"))">\(Icon.pulse)</a>
         </div>
         """
         return "<nav class=\"rail\">\(navs)\(foot)</nav>"
@@ -408,8 +408,8 @@ enum WebChrome {
         """
         <div class="lhead">
           <span class="seg">
-            <a class="\(monthMode ? "" : "on")" href="macrec-view:list" title="\(t("List"))" aria-label="\(t("List"))">\(icon.rows)</a>
-            <a class="\(monthMode ? "on" : "")" href="macrec-view:month" title="\(t("Month"))" aria-label="\(t("Month"))">\(icon.cal)</a>
+            <a class="\(monthMode ? "" : "on")" href="macrec-view:list" title="\(t("List"))" aria-label="\(t("List"))">\(Icon.rows)</a>
+            <a class="\(monthMode ? "on" : "")" href="macrec-view:month" title="\(t("Month"))" aria-label="\(t("Month"))">\(Icon.cal)</a>
           </span>
           <a class="chip\(digestOnly ? " on" : "")" href="macrec-scope:\(digestOnly ? "all" : "digest")"
              role="switch" aria-checked="\(digestOnly)">\(t("Digests"))</a>
@@ -436,14 +436,14 @@ enum WebChrome {
     static func kindIcon(_ kind: LibraryEntry.Kind) -> String {
         let svg: String
         switch kind {
-        case .digest: svg = icon.digest
-        case .audio: svg = icon.audio
-        case .transcript: svg = icon.meeting
+        case .digest: svg = Icon.digest
+        case .audio: svg = Icon.audio
+        case .transcript: svg = Icon.meeting
         }
         return "<span class=\"k\">\(svg)</span>"
     }
 
-    enum icon {
+    enum Icon {
         static let wave = #"<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7v4M6.5 4.5v9M10 6v6M13.5 8v2"/></svg>"#
         static let stack = #"<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="4.5" width="13" height="10" rx="2"/><path d="M5 7.5h8M5 10.5h5"/></svg>"#
         static let pulse = #"<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9.5h3l2-4 2.5 8 2-4h3.5"/></svg>"#

@@ -425,10 +425,10 @@ extension WebChrome {
         let pct = max(0, min(100, seconds / duration * 100))
         return """
         <div class="player">
-          <a class="pbtn" href="macrec-play:back" title="\(t("Back 15 seconds"))" aria-label="\(t("Back 15 seconds"))">\(icon.back15)</a>
+          <a class="pbtn" href="macrec-play:back" title="\(t("Back 15 seconds"))" aria-label="\(t("Back 15 seconds"))">\(Icon.back15)</a>
           <a class="pbtn big" href="macrec-play:toggle" aria-label="\(t(playing ? "Pause" : "Play"))"
-             title="\(t(playing ? "Pause" : "Play"))">\(playing ? icon.pause : icon.play)</a>
-          <a class="pbtn" href="macrec-play:fwd" title="\(t("Forward 15 seconds"))" aria-label="\(t("Forward 15 seconds"))">\(icon.fwd15)</a>
+             title="\(t(playing ? "Pause" : "Play"))">\(playing ? Icon.pause : Icon.play)</a>
+          <a class="pbtn" href="macrec-play:fwd" title="\(t("Forward 15 seconds"))" aria-label="\(t("Forward 15 seconds"))">\(Icon.fwd15)</a>
           <div class="ptrack"><span class="pfill" style="width:\(String(format: "%.2f", pct))%"></span>\(track)</div>
           <span class="ptime"><b class="pnow">\(esc(libraryClock(seconds)))</b> / \(esc(libraryClock(duration)))</span>
         </div>
@@ -518,7 +518,7 @@ extension WebChrome {
     /// 전에는 트랜스크립트를 열면 발화 줄이 허공에 떠 있었다. 어느 회의인지는 왼쪽 목록에만 있어서,
     /// 문서를 스크롤하면 자기 신원을 잃었다.
     static func transcriptHeadHTML(title: String, day: String, head: TranscriptHead,
-                                  speakers: [(who: String, seconds: Int)]) -> String
+                                   speakers: [(who: String, seconds: Int)]) -> String
     {
         var figs = ""
         if head.minutes > 0 {
