@@ -67,7 +67,7 @@ func titleExtractionInvocation(runner: SummaryRunner, summaryPath: String) -> St
     switch runner {
     case .claude: return "\(cat) | claude --safe-mode -p \(shq(prompt))"
     case .gemini: return "\(cat) | gemini -p \(shq(prompt))"
-    case .codex: return "{ printf '%s\\n\\n' \(shq(prompt)); \(cat); } | codex exec -"
+    case .codex: return "{ printf '%s\\n\\n' \(shq(prompt)); \(cat); } | \(codexExecInvocation)"
     }
 }
 

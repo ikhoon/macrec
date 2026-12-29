@@ -183,38 +183,20 @@ change done, self-check:
 - **Resources** — files/observers/timers/taps cleaned up; atomic writes (`PIPELINE.md`).
 - **Tests** — a selftest reproduces the fix; the build stays green.
 
-## 4. Post-implementation review protocol (multi-agent)
+## 4. Post-implementation review protocol (lean, token-conscious)
 
-After implementing a change — **before** declaring it done — run a concurrent, multi-perspective
-review. Spawn review agents **in parallel**, each auditing the **same single change** from **one**
-lens.
+After implementing a change — **before** declaring it done — run a structured multi-lens review
+**directly in the main session** (token-efficient default; do NOT spawn 5 parallel subagents unless
+the maintainer explicitly asks for a heavy multi-agent audit):
 
-- **Sizing: 5 agents.** That is the standing budget — tokens are the constraint, so do NOT scale to 10
-  for a large change. Spend the budget on the lenses the change actually touches, and always include
-  the three mandatory ones below (observe · surface · completeness). Go above 5 only when the
-  maintainer asks for it explicitly.
-- Each agent returns a prioritized defect list (**P0** broken / **P1** rough / **P2** polish) with
-  `macrec.swift:line` and a concrete fix. Agents **review only** — they do not edit.
-- Then **synthesize:** dedupe, discard false positives (verify each against the code), fix the
-  real ones, re-run build + selftest, and re-review if the fix was substantial.
+- Walk the changed surface (not just the diff) through the relevant lenses in one focused pass:
+  correctness & state machine, concurrency/lifecycle, feature completeness (end-to-end user journey),
+  test honesty, and rules compliance (`CLAUDE.md` + `AGENTS.md`, no org/employer identifiers).
+- Always **observe, don't just read**: render the relevant snapshot(s), open the PNGs, and exercise
+  the real control. Code-only review misses visual/focus/wiring defects.
+- Fix real P0/P1 findings, re-run build + selftest + QA, and report any skipped findings and why.
 
-**Why the review kept missing things** (maintainer, after a sweep of defects the review had passed:
-"왜 리뷰에서는 잡히지가 않지?"). Every reviewer read *code*, and every reviewer was scoped to *the
-diff*. So nothing in the protocol could ever see: a color that only goes wrong when focus moves; a
-path field with no picker; an engine offered without its API key; an opacity slider that fades the
-caption text; copy that reads verbose. Three rules close that gap — they are mandatory, not optional
-lenses:
-
-- **At least one reviewer OBSERVES, never reads.** It renders `settings-snapshot`, opens the PNGs,
-  and drives the real control. Its findings must come from what it saw. Code-only reviewers state
-  which findings they *inferred* rather than observed, so the synthesizer knows what to verify.
-- **Review the SURFACE, not the diff.** A change to a pane puts the whole pane in scope — including
-  defects that were already there. "Pre-existing" is not a defense; the maintainer will find it next.
-- **One reviewer owns feature completeness.** Walk the user's journey end to end (open Settings → set
-  a prompt file → save → configure the next pane; enable an engine → start the overlay → read a
-  caption). Ask what a real user cannot do, not whether the code is right.
-
-**Review lenses** (pick ~5 for small, up to 10 for large — choose the ones the change touches):
+**Review lenses** (pick the ones the change touches):
 
 1. Correctness / logic
 2. State-machine completeness (all states & transitions)

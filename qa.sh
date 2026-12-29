@@ -450,8 +450,32 @@ s12() {
   fi
 }
 
+# ---- s13 — codex summary outside a Git repo (reproduces the launchd cwd failure) ------------------
+s13() {
+  print -r -- "s13: summary-shaped codex run outside a Git repo (real CLI, --skip-git-repo-check)"
+  local codex_bin; codex_bin=$(PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:$PATH" command -v codex 2>/dev/null || true)
+  if [[ -z "$codex_bin" ]]; then skip "s13: codex CLI not installed"; return; fi
+  local tx="$SCRATCH/2026-07-19-1000-standup.md" out="$SCRATCH/2026-07-19-1000-standup-sum.md"
+  print -r -- "[10:00:00] Me: Shipped the retry route and verified Codex outside Git." > "$tx"
+  local prompt="Summarize this one-line transcript in one short bullet."
+  local cmd="cd /tmp && { printf '%s\\n\\n' $(printf '%q' "$prompt"); cat $(printf '%q' "$tx"); }"
+  cmd+=" | codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never - > $(printf '%q' "$out.partial")"
+  cmd+=" && { printf '# %s\\n\\n' '2026-07-19-1000-standup-sum'; cat $(printf '%q' "$out.partial"); } > $(printf '%q' "$out.partial2")"
+  cmd+=" && mv $(printf '%q' "$out.partial2") $(printf '%q' "$out") && rm -f $(printf '%q' "$out.partial")"
+  if PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:$PATH" /bin/zsh -lc "$cmd" >"$SCRATCH/s13.log" 2>&1; then
+    local head1; head1=$(head -1 "$out" 2>/dev/null)
+    if [[ "$head1" == "# 2026-07-19-1000-standup-sum" && -s "$out" && ! -f "$out.partial" ]]; then
+      pass "s13: codex wrote + promoted summary outside Git ($(wc -c < "$out" | tr -d ' ') bytes)"
+    else
+      fail "s13: output malformed — head1='$head1' partial-left=$([[ -f "$out.partial" ]] && echo yes || echo no)"
+    fi
+  else
+    fail "s13: codex exited non-zero — $(head -3 "$SCRATCH/s13.log" | tr '\n' ' ')"
+  fi
+}
+
 print -r -- "macrec QA (tier 2) — scratch: $SCRATCH"
-if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; s12; else for s in "$@"; do "$s"; done; fi
+if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; s12; s13; else for s in "$@"; do "$s"; done; fi
 print -r -- ""
 print -r -- "qa: $PASS passed, $FAIL failed, $SKIP skipped"
 [[ $FAIL -eq 0 ]] || exit 1

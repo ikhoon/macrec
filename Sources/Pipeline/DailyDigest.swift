@@ -151,7 +151,7 @@ func dailyDigestInvocation(runner: SummaryRunner, prompt: String, inputs: [Strin
     switch runner {
     case .claude: runnerCmd = "\(cat) | claude --safe-mode -p \(shq(prompt))"
     case .gemini: runnerCmd = "\(cat) | gemini -p \(shq(prompt))"
-    case .codex:  runnerCmd = "{ printf '%s\\n\\n' \(shq(prompt)); \(cat); } | codex exec -"
+    case .codex:  runnerCmd = "{ printf '%s\\n\\n' \(shq(prompt)); \(cat); } | \(codexExecInvocation)"
     }
     return "mkdir -p \(shq(dir)) && " + titledPromoteTail(runnerCmd: runnerCmd, outPath: outPath)
 }
