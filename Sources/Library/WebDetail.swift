@@ -46,7 +46,8 @@ enum WebDetail {
       -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
       word-break: keep-all;   /* Korean wraps at 어절 boundaries, never mid-word */
     }
-    h1 { font-size: 2.1em; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 0.65em; }
+    h1 { font-size: 2.1em; font-weight: 700; letter-spacing: -0.015em; margin: 0 0 0.65em;
+         word-break: normal; }  /* a hyphenated stem title breaks at its hyphens, not mid-word */
     h2 { font-size: 1.25em; font-weight: 650; letter-spacing: -0.01em; margin: 1.7em 0 0.6em;
          display: inline-block; border-bottom: 2px solid var(--accent); padding-bottom: 0.15em; }
     h3 { font-size: 1.05em; font-weight: 600; margin: 1.4em 0 0.4em; }

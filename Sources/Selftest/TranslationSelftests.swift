@@ -107,6 +107,14 @@ func translationSelftests(_ check: (String, Bool) -> Void) {
           calendarNotesForTranscript("  agenda \n") == "agenda"
           && calendarNotesForTranscript("   \n ") == nil && calendarNotesForTranscript(nil) == nil
           && calendarNotesForTranscript(String(repeating: "a", count: 5000))!.count == 4001
+          // Invites arrive as HTML: the reader (and the summarizer) must get text, not tags. The
+          // shape below is what a real conferencing invite looks like — anchors, <br>, entities.
+          && calendarNotesForTranscript("Zoom : <a href=\"https://x.test/j/1?pwd=k\">https://x.test/j/1?pwd=k</a>"
+              + "<br>&lt;Agenda&gt;<br>plan &amp; review")
+          == "Zoom : https://x.test/j/1?pwd=k\n<Agenda>\nplan & review"
+          && flattenNoteHTML("<ul><li>one</li><li>two</li></ul>") == "\n- one\n- two"
+          && flattenNoteHTML("plain text, no tags") == "plain text, no tags"
+          && flattenNoteHTML("<a href=\"https://x.test/\"></a>").isEmpty
           && calendarNotesForTranscript(String(repeating: "a", count: 5000))!.hasSuffix("…"))
     check("transcript l10n: failure + unknown lang fallback",
           TranscriptL10n.forLanguage("ko").failureNote(model: "m").contains("전사 실패")
@@ -126,7 +134,8 @@ func translationSelftests(_ check: (String, Bool) -> Void) {
     let sumCmd = inv(.summary, .claude) ?? ""
     check("post-process: claude summary template (mkdir + runner → .partial, H1 composed on success)",
           sumCmd.hasPrefix("mkdir -p '/t' && claude --safe-mode -p 'P' < '/t/a b'\\''s.md' > '/t/a b'\\''s-sum.md.partial'")
-          && sumCmd.contains("&& { printf '# %s\\n\\n' 'a b'\\''s-sum'; cat '/t/a b'\\''s-sum.md.partial'; }")
+          && sumCmd.contains("&& { awk 'NF{print;exit}' '/t/a b'\\''s-sum.md.partial' | grep -q '^# '"
+              + " || printf '# %s\\n\\n' 'a b'\\''s-sum'; cat '/t/a b'\\''s-sum.md.partial'; }")
           && sumCmd.contains("&& mv '/t/a b'\\''s-sum.md.partial2' '/t/a b'\\''s-sum.md'")
           && sumCmd.hasSuffix("&& rm -f '/t/a b'\\''s-sum.md.partial'"))
     check("post-process: gemini summary template",

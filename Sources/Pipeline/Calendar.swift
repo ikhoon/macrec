@@ -60,12 +60,44 @@ func meetingActiveNow(_ events: [EventCandidate], now: Date, padding: TimeInterv
 
 /// The calendar gate's padding in seconds, clamped to [0, 24h] so a huge pref value can't overflow the
 /// `Int × 60` (Swift traps on overflow) nor make the gate absurdly always-on. Pure + selftested.
-/// The calendar event's notes, prepared for embedding in a transcript: trimmed, nil when empty, and
-/// capped — meeting invites often carry pages of dial-in boilerplate that would drown the transcript.
-/// Pure + selftested.
+/// The calendar event's notes, prepared for embedding in a transcript: HTML flattened to text,
+/// trimmed, nil when empty, and capped — meeting invites often carry pages of dial-in boilerplate
+/// that would drown the transcript. Pure + selftested.
+///
+/// Invites arrive as HTML (a Zoom invite is a block of anchors and <br>), and a transcript is
+/// markdown that people and LLMs read: the tags showed up as literal text everywhere the file was
+/// rendered. Flatten at the door — every consumer (reader, summarizer, exporter) gets the same
+/// clean text, and no surface has to decide whether to trust pasted markup.
 func calendarNotesForTranscript(_ raw: String?, cap: Int = 4000) -> String? {
-    guard let t = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+    guard let raw, !raw.isEmpty else { return nil }
+    let t = flattenNoteHTML(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !t.isEmpty else { return nil }
     return t.count <= cap ? t : String(t.prefix(cap)) + "…"
+}
+
+/// HTML → readable text: line breaks become newlines, an anchor keeps its visible text (or its URL
+/// when the text is empty), every other tag is dropped, and entities come back to characters.
+/// Text that never was HTML passes through untouched. Pure + selftested.
+func flattenNoteHTML(_ raw: String) -> String {
+    var s = raw
+    // <br>, </p>, </div>, </li> end a line; a bare <p>/<div> opening does too.
+    // </li> is absent on purpose: the <li> opener already starts the line, and breaking on both
+    // put a blank line between every bullet.
+    s = s.replacingOccurrences(of: "(?i)<br\\s*/?>|</p>|</div>|</tr>", with: "\n",
+                               options: .regularExpression)
+    s = s.replacingOccurrences(of: "(?i)<li[^>]*>", with: "\n- ", options: .regularExpression)
+    // An anchor keeps what the reader saw; an empty label falls back to the href.
+    s = s.replacingOccurrences(
+        of: "(?is)<a[^>]*href=[\"']([^\"']*)[\"'][^>]*>(.*?)</a>",
+        with: "$2", options: .regularExpression)
+    s = s.replacingOccurrences(of: "(?s)<[^>]+>", with: "", options: .regularExpression)
+    for (entity, char) in [("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"),
+                           ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'")] {
+        s = s.replacingOccurrences(of: entity, with: char)
+    }
+    // Collapse the runs of blank lines the tag removal leaves behind.
+    s = s.replacingOccurrences(of: "[ \\t]+\n", with: "\n", options: .regularExpression)
+    return s.replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
 }
 
 func calendarPadSeconds(_ minutes: Int) -> TimeInterval {
