@@ -583,10 +583,22 @@ extension WebChrome {
     ///
     /// 요약이 실패한 회의를 되살릴 길이 새 창에 없었다. 상태 화면의 Retry는 파이프라인 전체를
     /// 다시 미는 것이라 옛 파일 하나를 다시 요약하지 못한다.
+    /// Format the live progress label ("Summarizing… · 0:12" / "Naming… · 0:02"). Pure + selftested.
+    static func summaryProgressLabel(stage: String, elapsedSeconds: Int?) -> String {
+        let base = t(stage)
+        guard let s = elapsedSeconds, s >= 0 else { return base }
+        return "\(base) · \(libraryClock(Double(s)))"
+    }
+
     private static func summarySlot(_ slot: LibrarySummarySlot?, rowKey: String) -> String {
         guard let slot else { return "" }
         var out = ""
-        if slot.spinning { out += "<span class=\"chip busy\">\(t("Summarizing…"))</span>" }
+        if slot.spinning {
+            let label = slot.status ?? t("Summarizing…")
+            out += "<span class=\"chip busy\"><span class=\"spin\" aria-hidden=\"true\"></span>"
+                + "<span class=\"blbl\">\(esc(label))</span></span>"
+                + "<div class=\"sprog\" role=\"progressbar\" aria-label=\"\(esc(label))\"><span></span></div>"
+        }
         if let title = slot.buttonTitle {
             out += "<a class=\"chip\" href=\"macrec-rerun:\(esc(rowKey))\">\(t(title))</a>"
         }

@@ -42,6 +42,7 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     private var bodyCache: [URL: (stamp: Date, text: String)] = [:]
     /// 요약을 다시 돌린 회의가 어디까지 왔는지. 성공하면 지운다 — 상태는 결과 파일이 말한다.
     private var rerunPhase: [URL: LibraryRerunPhase] = [:]
+    private var rerunStage: [URL: String] = [:]
     /// Summary command runner injected by the app so the window never spawns processes directly.
     var runSummaryCommand: ((String, @escaping (Int32, String?) -> Void) -> Void)?
     /// Title-extraction command runner (defaults to login-shell capture; injectable for selftest).
@@ -50,6 +51,7 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
     }
     private var player: AVAudioPlayer?
     private var playTimer: Timer?
+    private var summaryTimer: Timer?
 
     var isVisible: Bool { window?.isVisible ?? false }
 
@@ -244,7 +246,9 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate {
         """, completionHandler: nil)
     }
 
-    func windowWillClose(_: Notification) {}
+    func windowWillClose(_: Notification) {
+        stopSummaryTimer()
+    }
 }
 
 // MARK: - 실제 데이터에 물리기
@@ -376,10 +380,12 @@ extension WebWindow {
             // 문서가 둘이면 세그먼트로 오간다. 어느 쪽을 그릴지와 어느 쪽에 불이 들어올지가 같은
             // 한 값에서 나온다 — 갈라지면 "요약이 켜져 있는데 트랜스크립트가 보이는" 창이 된다.
             let doc = currentDoc(for: e)
+            let slot = summarySlot(for: e)
+            if slot.spinning { startSummaryTimer() } else { stopSummaryTimer() }
             body = WebChrome.docActions(rowKey: key, canExport: libraryExportEnabled(e.kind),
                                         pendingDelete: state.pendingDelete == key,
                                         tabs: doc.tabs, currentTab: doc.current,
-                                        summary: summarySlot(for: e))
+                                        summary: slot)
                 + documentHTML(for: e, tab: doc.current,
                                stampElapsed: opt("webStampStyle") == "elapsed",
                                showSilence: opt("webShowSilence") == "on",
@@ -426,10 +432,44 @@ extension WebWindow {
         let plan = postProcessPlanFromPrefs(transcriptPath: e.url.path)
         let engineBusy = SummaryStatus.shared.isRunning(path: e.url.path)
         let phase: LibraryRerunPhase = engineBusy ? .running : (rerunPhase[e.url] ?? .idle)
-        return librarySummarySlot(kind: e.kind,
-                                  hasInvocation: plan != nil,
-                                  writesSummaryFile: plan.map { postProcessWritesSummaryFile($0.mode) } ?? false,
-                                  hasSummary: e.summaryURL != nil, phase: phase)
+        let slot = librarySummarySlot(kind: e.kind,
+                                      hasInvocation: plan != nil,
+                                      writesSummaryFile: plan.map { postProcessWritesSummaryFile($0.mode) } ?? false,
+                                      hasSummary: e.summaryURL != nil, phase: phase)
+        guard slot.spinning else { return slot }
+        let stage = rerunStage[e.url] ?? "Summarizing…"
+        let elapsed = SummaryStatus.shared.startedAt(path: e.url.path)
+            .map { max(0, Int(Date().timeIntervalSince($0))) }
+        let label = WebChrome.summaryProgressLabel(stage: stage, elapsedSeconds: elapsed)
+        return LibrarySummarySlot(buttonTitle: nil, spinning: true, status: label)
+    }
+
+    private func startSummaryTimer() {
+        guard summaryTimer == nil, isVisible else { return }
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.refreshSummaryProgress()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        summaryTimer = t
+    }
+
+    private func stopSummaryTimer() {
+        summaryTimer?.invalidate()
+        summaryTimer = nil
+    }
+
+    private func refreshSummaryProgress() {
+        guard isVisible, state.section == "library", let e = builtEntry else {
+            stopSummaryTimer(); return
+        }
+        let slot = summarySlot(for: e)
+        guard slot.spinning, let label = slot.status else {
+            stopSummaryTimer(); return
+        }
+        web?.evaluateJavaScript("""
+        (function(s){ var b=document.querySelector('.chip.busy .blbl'); if(b) b.textContent=s;
+          var p=document.querySelector('.sprog'); if(p) p.setAttribute('aria-label', s); })(\(Self.jsString(label)))
+        """, completionHandler: nil)
     }
 
     func rerunSummary(transcript: URL) {
@@ -461,8 +501,10 @@ extension WebWindow {
             reload(); return
         }
         rerunPhase[target] = .running
+        rerunStage[target] = "Summarizing…"
         SummaryStatus.shared.started(file, path: target.path)
         reload()
+        startSummaryTimer()
         run(plan.command) { [weak self] status, processOutput in
             DispatchQueue.main.async {
                 self?.rerunFinished(target: target, file: file, out: out, runner: plan.runner,
@@ -475,6 +517,10 @@ extension WebWindow {
                                status: Int32, processOutput: String?)
     {
         if status == 0 {
+            if isUntitledStem(target.deletingPathExtension().lastPathComponent) {
+                rerunStage[target] = "Naming…"
+                refreshSummaryProgress()
+            }
             let audioDir = Pref.str(Pref.audioDir, "MR_AUDIO_DIR",
                                     NSHomeDirectory() + "/Documents/macrec/audio")
             let resolvedAudio = audioDir.isEmpty ? nil : (audioDir as NSString).expandingTildeInPath
@@ -488,12 +534,14 @@ extension WebWindow {
                     }
                     let wasViewing = self.builtEntry?.url.standardizedFileURL == target.standardizedFileURL
                     self.rerunPhase[target] = nil
+                    self.rerunStage[target] = nil
                     SummaryStatus.shared.finishedRun(path: target.path, file: finalFile,
                                                      at: Date(), output: finalOut)
                     if wasViewing, finalURL.standardizedFileURL != target.standardizedFileURL,
                        let hit = libraryEntryToSelect(days: self.scanForWindow(), target: finalURL) {
                         self.state.selectedKey = WebChrome.rowKey(day: hit.day, index: hit.index)
                     }
+                    self.stopSummaryTimer()
                     self.reload()
                 }
             }
@@ -501,9 +549,11 @@ extension WebWindow {
         }
         let why = postProcessFailureReason(outPath: out, processOutput: processOutput, status: status)
         rerunPhase[target] = .failed(why)
+        rerunStage[target] = nil
         SummaryStatus.shared.failedRun(path: target.path, file: file, at: Date(), reason: why,
                                        transcript: target.path)
         elog("web: re-run summary exited \(status) for \(file) — \(why)")
+        stopSummaryTimer()
         reload()
     }
 

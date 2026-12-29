@@ -217,8 +217,19 @@ enum WebChrome {
     /* 문서 전환은 왼쪽 끝, 내보내기·삭제는 오른쪽 끝. 무엇을 보는지와 무엇을 하는지는 다른 일이다 */
     .docseg{margin-right:auto}
     /* 도는 중에는 누를 것이 아니라 알리는 것이다 — 링크가 아니라 표시다 */
-    .chip.busy{color:var(--tm);border-style:dashed}
-    @media (prefers-reduced-motion:no-preference){ .chip.busy{animation:br 1.6s ease-in-out infinite} }
+    .chip.busy{display:inline-flex;align-items:center;gap:6px;color:var(--tx);border-color:var(--line);
+               background:var(--selbg);font-variant-numeric:tabular-nums}
+    .spin{width:11px;height:11px;border-radius:50%;border:1.6px solid var(--line);
+          border-top-color:var(--sig);display:inline-block;flex:none}
+    .sprog{flex:1 1 100%;height:2px;background:var(--line);border-radius:999px;overflow:hidden;
+           order:8;margin-top:2px}
+    .sprog span{display:block;height:100%;width:32%;background:var(--sig);border-radius:999px}
+    @keyframes sp{to{transform:rotate(360deg)}}
+    @keyframes slide{0%{transform:translateX(-110%)}100%{transform:translateX(340%)}}
+    @media (prefers-reduced-motion:no-preference){
+      .spin{animation:sp .9s linear infinite}
+      .sprog span{animation:slide 1.5s ease-in-out infinite}
+    }
     /* 실패 이유는 길다. 알약들 사이에서 세 줄로 늘어나면 줄 전체가 흐트러지므로, 넘치면 제 줄을
        통째로 쓴다. */
     .dstat{font-size:12px;color:var(--warn);align-self:center;flex:1 1 100%;text-align:right;order:9}

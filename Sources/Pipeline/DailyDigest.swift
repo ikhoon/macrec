@@ -218,6 +218,7 @@ final class SummaryStatus {
     // `activity` slot only remembers the LAST run, so the engine's automatic run and the Library's
     // Re-run button need this set to keep from racing each other onto the same .partial files.
     private var running = Set<String>()
+    private var startedAt: [String: Date] = [:]
     private var failedTranscript: String?
     private var visibleRunPath: String?
     var terminalTransitionProbeForTest: (() -> Void)?
@@ -254,16 +255,18 @@ final class SummaryStatus {
         lock.lock(); defer { lock.unlock() }
         guard !running.contains(path) else { return false }
         running.insert(path)
+        startedAt[path] = Date()
         return true
     }
-    func endRun(path: String) { lock.lock(); running.remove(path); lock.unlock() }
+    func endRun(path: String) { lock.lock(); running.remove(path); startedAt.removeValue(forKey: path); lock.unlock() }
     func isRunning(path: String) -> Bool { lock.lock(); defer { lock.unlock() }; return running.contains(path) }
+    func startedAt(path: String) -> Date? { lock.lock(); defer { lock.unlock() }; return startedAt[path] }
 
     /// Publish the terminal state before another runner can claim this transcript. Releasing the slot
     /// first let a newer `.running` state be overwritten by the older run's delayed completion.
     func finishedRun(path: String, file: String, at date: Date, output: String?) {
         lock.lock()
-        running.remove(path); terminalTransitionProbeForTest?()
+        running.remove(path); startedAt.removeValue(forKey: path); terminalTransitionProbeForTest?()
         guard visibleRunPath == path else { lock.unlock(); return }
         activity = .done(file, date); lastPath = output; failedTranscript = nil
         visibleRunPath = nil
@@ -272,7 +275,7 @@ final class SummaryStatus {
 
     func failedRun(path: String, file: String, at date: Date, reason: String?, transcript: String?) {
         lock.lock()
-        running.remove(path); terminalTransitionProbeForTest?()
+        running.remove(path); startedAt.removeValue(forKey: path); terminalTransitionProbeForTest?()
         guard visibleRunPath == path else { lock.unlock(); return }
         activity = .failed(file, date, reason: reason); failedTranscript = transcript
         visibleRunPath = nil
@@ -281,7 +284,8 @@ final class SummaryStatus {
 
     func resetForTest() {
         lock.lock()
-        activity = .idle; lastPath = nil; failedTranscript = nil; visibleRunPath = nil; running.removeAll()
+        activity = .idle; lastPath = nil; failedTranscript = nil; visibleRunPath = nil
+        running.removeAll(); startedAt.removeAll()
         terminalTransitionProbeForTest = nil
         lock.unlock()
     }
