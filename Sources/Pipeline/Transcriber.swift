@@ -118,10 +118,9 @@ enum Transcriber {
         return false
     }
 
-    /// Drop hallucinated lines and COLLAPSE identical-line runs (the minutes-long loop that
-    /// repeats one sentence hundreds of times keeps its first occurrence only). The 30 s gap guard
-    /// keeps REAL repeats: two identical backchannels half an hour apart are both kept — loop
-    /// lines arrive seconds apart, so every link in the chain stays inside the window.
+    /// Drop hallucinated lines and COLLAPSE identical or near-duplicate runs (the minutes-long loop
+    /// that repeats one sentence hundreds of times keeps its first occurrence only). The 30 s gap
+    /// guard keeps REAL repeats: two identical backchannels half an hour apart are both kept.
     static func scrubLines(_ lines: [(Double, String)]) -> (kept: [(Double, String)], dropped: Int) {
         var kept: [(Double, String)] = []
         var dropped = 0
@@ -130,7 +129,15 @@ enum Transcriber {
         for l in lines {
             defer { prevText = l.1; prevTime = l.0 }
             if isHallucinatedLine(l.1) { dropped += 1; continue }
-            if l.1 == prevText, l.0 - prevTime < 30 { dropped += 1; continue }
+            let gap = l.0 - prevTime
+            if l.1 == prevText, gap < 30 { dropped += 1; continue }
+            if gap < 15, !prevText.isEmpty {
+                let toks = l.1.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { !$0.isEmpty }
+                if toks.count >= 4, echoCharBigramSimilarity(l.1, prevText) >= 0.85 {
+                    dropped += 1; continue
+                }
+            }
             kept.append(l)
         }
         return (kept, dropped)
@@ -204,13 +211,11 @@ enum Transcriber {
         }
         if scrubbed > 0 { elog("transcribe: scrubbed \(scrubbed) hallucinated/looping lines") }
         merged.sort { $0.start < $1.start }
-        // Belt to the AEC's braces: the residual the canceller leaves still transcribes — drop mic
-        // lines that are (garbled) copies of a nearby far-end line (see suppressEchoLines).
-        if EchoCanceller.shared.enabled {
-            let before = merged.count
-            merged = suppressEchoLines(merged, mine: mine)
-            if merged.count != before { elog("transcribe: suppressed \(before - merged.count) echo line(s)") }
-        }
+        // Always run transcript-level echo suppression (even when software AEC is off, speaker
+        // bleed into the mic still duplicates far-end lines).
+        let before = merged.count
+        merged = suppressEchoLines(merged, mine: mine)
+        if merged.count != before { elog("transcribe: suppressed \(before - merged.count) echo line(s)") }
         let tf = DateFormatter(); tf.locale = Locale(identifier: "en_US_POSIX"); tf.dateFormat = "HH:mm:ss"
         let text = merged.map { "[\(tf.string(from: seg.start.addingTimeInterval($0.start)))] \($0.who): \($0.text)" }
             .joined(separator: "\n")

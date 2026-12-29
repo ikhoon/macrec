@@ -79,6 +79,17 @@ func pipelineSelftests(_ check: (String, Bool) -> Void) {
     let echoOut = suppressEchoLines(echoMerged, mine: "나")
     check("echo text: merged transcript drops only the in-window copy",
           echoOut.map { $0.start } == [10, 14, 40])
+    // Multi-utterance pooled echo + Korean spacing drift (reproduces real speaker-bleed incident).
+    let splitEcho: [(start: Double, who: String, text: String)] = [
+        (103, "Me", "시작합니다. 네 여러분들 안녕하세요. 네 오늘은 멤버분들이 이렇게 모여주셔서 AI 활동과 관련해서 다시 한번 더 이야기를 하고자 하는데요."),
+        (103, "Them", "네, 여러분들 안녕하세요."),
+        (105, "Them", "네, 오늘은 멤버분들이 이렇게 모여주셔서 AI활동과 관련해서 다시 한번 더 이야기를 하고자 하는데요."),
+        (117, "Them", "특히 기본적으로 리더 분들하고는 이미 이야기를 한 이야기이기 때문에 이미 알고 계신 이야기일 것 같고,"),
+        (118, "Me", "특히 기본적으로 리더분들 하고는 이미 이야기를 한 이야기 이기 때문에 이미 알고 계신 이야기일 것 같고"),
+    ]
+    let splitOut = suppressEchoLines(splitEcho, mine: "Me")
+    check("echo text: pooled far-end window catches split utterances and Korean spacing drift",
+          splitOut.count == 3 && splitOut.allSatisfy { $0.who == "Them" })
     // Recording schedule: day parsing (ranges incl. wrap), hour ranges (lunch gap), isActive.
     check("schedule: day parsing",
           RecordSchedule.parseDays("mon-fri") == [2, 3, 4, 5, 6]
@@ -981,6 +992,14 @@ func pipelineSelftests(_ check: (String, Bool) -> Void) {
         let farApart = [(10.0, "네."), (500.0, "네.")]
         check("scrub: identical backchannels far apart both survive",
               Transcriber.scrubLines(farApart).kept.count == 2)
+        let nearDup = [
+            (10.0, "네, 오늘은 멤버분들이 이렇게 모여주셔서 이야기를 하고자 하는데요."),
+            (12.0, "네 오늘은 멤버분들이 이렇게 모여주셔서 이야기를 하고자 하는데요"),
+            (15.0, "다음 아젠다로 넘어가서 배포 일정을 확인하겠습니다."),
+        ]
+        let nearRes = Transcriber.scrubLines(nearDup)
+        check("scrub: near-duplicate punctuation/spacing stutter within 15s collapses to one",
+              nearRes.kept.count == 2 && nearRes.dropped == 1)
     }
     check("scrub: compression ratio separates loops from prose",
           Transcriber.compressionRatio(String(repeating: "구독과 좋아요 부탁드립니다 ", count: 12)) > 2.4

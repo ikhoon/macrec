@@ -24,22 +24,44 @@ func echoSimilarity(_ a: String, _ b: String) -> Double {
     return Double(ta.intersection(tb).count) / Double(ta.count)
 }
 
-/// Is the MIC text most likely the far-end's echo? ≥ 4 tokens (protects genuine short replies) and
-/// ≥ 80% of its tokens contained in the far-end line.
-func isLikelyEcho(mine: String, theirs: String) -> Bool {
-    let tokens = mine.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
-    return tokens.count >= 4 && echoSimilarity(mine, theirs) >= 0.8
+/// Character bigram containment of `a` in `b` after stripping whitespace and punctuation.
+/// Catches Korean/Japanese spacing variations ("이야기이기" vs "이야기 이기") that split tokens apart.
+func echoCharBigramSimilarity(_ a: String, _ b: String) -> Double {
+    func bigrams(_ s: String) -> Set<String> {
+        let chars = Array(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+        guard chars.count >= 2 else { return [] }
+        var out = Set<String>()
+        out.reserveCapacity(chars.count - 1)
+        for i in 0..<(chars.count - 1) {
+            out.insert("\(chars[i])\(chars[i + 1])")
+        }
+        return out
+    }
+    let ba = bigrams(a), bb = bigrams(b)
+    guard !ba.isEmpty, !bb.isEmpty else { return 0 }
+    return Double(ba.intersection(bb).count) / Double(ba.count)
 }
 
-/// Drop mic-speaker lines that are echoes of a nearby (±windowSec) far-end line in a merged,
-/// time-sorted transcript. Pure + testable — used by the saved-transcript merge.
+/// Is the MIC text most likely the far-end's echo? ≥ 4 tokens (protects genuine short replies) and
+/// either ≥ 72% token containment or ≥ 78% character-bigram containment in the far-end text.
+func isLikelyEcho(mine: String, theirs: String) -> Bool {
+    let tokens = mine.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+    return tokens.count >= 4
+        && (echoSimilarity(mine, theirs) >= 0.72 || echoCharBigramSimilarity(mine, theirs) >= 0.78)
+}
+
+/// Drop mic-speaker lines that are echoes of nearby (±windowSec) far-end lines in a merged,
+/// time-sorted transcript. Pools all nearby far-end text so a single mic line that merges two
+/// consecutive far-end utterances is still caught. Pure + testable.
 func suppressEchoLines(_ merged: [(start: Double, who: String, text: String)], mine: String,
                        windowSec: Double = 8) -> [(start: Double, who: String, text: String)] {
     merged.filter { line in
         guard line.who == mine else { return true }
-        return !merged.contains { other in
-            other.who != mine && abs(other.start - line.start) <= windowSec
-                && isLikelyEcho(mine: line.text, theirs: other.text)
-        }
+        let nearbyTheirs = merged
+            .filter { $0.who != mine && abs($0.start - line.start) <= windowSec }
+            .map(\.text)
+            .joined(separator: " ")
+        guard !nearbyTheirs.isEmpty else { return true }
+        return !isLikelyEcho(mine: line.text, theirs: nearbyTheirs)
     }
 }
