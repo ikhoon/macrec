@@ -2,6 +2,25 @@ import Foundation
 
 // Today dashboard — the pure health verdicts, each pinned to the real incident it guards.
 func todaySelftests(_ check: (String, Bool) -> Void) {
+    // 판정은 맨 위에서 한 번만. 가장 나쁜 줄을 올리고, 나머지는 세기만 하고, 올린 줄의 자리를
+    // 돌려줘 화면이 아래에서 뺄 수 있게 한다 — 같은 줄을 두 번 그리면 요약이 아니라 소음이다.
+    do {
+        var ok0 = HealthInputs()
+        ok0.audioGranted = true; ok0.micGranted = true; ok0.calendarGranted = true
+        ok0.recording = true; ok0.modelReady = true; ok0.whisperResolved = true; ok0.runnerResolved = true
+        let healthy = healthHero(todayHealth(ok0))
+        var bad0 = ok0; bad0.captureTest = .silent; bad0.calendarGranted = false
+        let rows0 = todayHealth(bad0)
+        let hero0 = healthHero(rows0)
+        check("상태 요약: 가장 나쁜 줄을 한 번만 올리고 나머지는 센다",
+              healthy.level == .ok && healthy.promotedIndex == nil
+                  && hero0.level == .bad && hero0.promotedIndex.map { rows0[$0].level } == .bad
+                  // 나머지 개수를 센다. 창의 언어를 따르므로 문구가 아니라 숫자로 못 박는다 —
+                  // 예전에는 접미사가 한국어로 박혀 있어서 영어 화면에 "· 5건 더 있음"이 떴다.
+                  && hero0.detail.contains(" · 1 ")
+                  && hero0.detail.contains(t("more")))
+    }
+
     // A healthy baseline: recording, all granted, model ready, runner idle, digest due later.
     var ok = HealthInputs()
     ok.audioGranted = true; ok.micGranted = true; ok.calendarGranted = true
@@ -13,8 +32,9 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
 
     let okRows = todayHealth(ok)
     check("today: a healthy pipeline reports all-ok",
-          okRows.allSatisfy { $0.level == .ok } && overallHealth(okRows).level == .ok
-              && overallHealth(okRows).line.contains("healthy"))
+          okRows.allSatisfy { $0.level == .ok } && healthHero(okRows).level == .ok
+              // 건강하면 머리로 올릴 줄이 없다 — 올릴 줄이 있다는 것은 볼 것이 있다는 뜻이다.
+              && healthHero(okRows).promotedIndex == nil)
 
     // The muted-tap P0 (#132): only the CONFIRMED capture test flags it BAD — never a passive
     // guess. Core Audio tracks ~48 audio processes at all times, so "is anything playing?" can't
@@ -24,7 +44,7 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     let capture = mutedRows.first { $0.group == "Capture" }
     check("today: a confirmed-silent capture test is BAD with a re-test action",
           capture?.level == .bad && capture?.action == .testCapture
-              && overallHealth(mutedRows).level == .bad)
+              && healthHero(mutedRows).level == .bad)
     // Untested (the passive default) and a quiet room are both fine — no cry-wolf.
     check("today: untested capture in a quiet room is not flagged",
           todayHealth(ok).first { $0.group == "Capture" }?.level == .ok
@@ -41,7 +61,7 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
           permRows.first { $0.title == "System Audio Recording" }?.level == .bad
               && permRows.first { $0.title == "System Audio Recording" }?.action == .grantPermissions
               && permRows.first { $0.title == "Calendar" }?.level == .warn
-              && overallHealth(todayHealth(noPerm)).level == .bad)
+              && healthHero(todayHealth(noPerm)).level == .bad)
 
     // Model: downloading is a warning, absent is bad with an Open-Settings action.
     var dl = ok; dl.modelReady = false; dl.modelDownloading = true
@@ -49,7 +69,22 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     check("today: model downloading=warn, absent=bad+settings",
           todayHealth(dl).first { $0.title == "Model" }?.level == .warn
               && todayHealth(absent).first { $0.title == "Model" }?.level == .bad
-              && todayHealth(absent).first { $0.title == "Model" }?.action == .openSettings(pane: "Model"))
+              && todayHealth(absent).first { $0.title == "Model" }?.action == .openSettings(pane: "Transcription"))
+    // pane 이름이 실제 창의 pane과 맞아야 버튼이 "그 설정"으로 간다. 전에는 창이 pane을 통째로
+    // 버려서 whisper 줄과 요약 줄의 "Settings…"가 같은 곳(마지막에 보던 pane)으로 갔고, 이름은
+    // 셋 다 실제 pane 제목과 하나도 안 맞았다 — 고쳐도 안 맞으면 도로 아무 데나 열린다.
+    do {
+        var every = ok
+        every.modelReady = false; every.whisperResolved = false; every.runnerResolved = false
+        every.summary = .idle
+        let asked = Set(todayHealth(every).compactMap { r -> String? in
+            if case .openSettings(let pane) = r.action { return pane }
+            return nil
+        })
+        let real = Set(SettingsWindowController.paneTitlesForTest)
+        check("today: 상태 줄이 부르는 Settings pane은 실제로 있는 pane이다",
+              !asked.isEmpty && asked.isSubset(of: real))
+    }
 
     // Summary FAILED surfaces the runner's own reason + a Retry (the silent-post-process incident).
     var failed = ok
@@ -82,10 +117,11 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
               && digestOverdue(now: dateAt(hour: 20, minute: 0), time: "20:00", ranToday: false)
               && !digestOverdue(now: dateAt(hour: 22, minute: 0), time: "25:99", ranToday: false))
 
-    // The overall line always names the worst row, so the tray and the dashboard can't disagree.
+    // 머리로 올라가는 줄은 언제나 제일 나쁜 줄이다 — 트레이와 상태 화면이 서로 다른 말을 하면 안 된다.
     check("today: overall verdict names the worst row",
-          overallHealth(todayHealth(muted)).line.contains("silent")
-              && overallHealth(todayHealth(overdue)).level == .warn)
+          healthHero(todayHealth(muted)).headline.contains("silent")
+              && healthHero(todayHealth(muted)).level == .bad
+              && healthHero(todayHealth(overdue)).level == .warn)
 
     // Output counts read file NAMES only. THE default config: summaries live side-by-side as
     // "-sum" in the SAME tree, so the sampler passes one identical listing for both — a summary
@@ -106,6 +142,47 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
               && todayOutputCounts(transcriptStems: shared, summaryStems: shared,
                                    day: "2026-07-17", summariesSideBySide: true) == (0, 0))
 
+    // 요약이 조용히 사라진 것을 아무도 말하지 않았다. 회의별 요약은 재시도가 없고, 실패했다는
+    // 사실은 메모리 슬롯 하나라 앱을 다시 켜면 없어진다 — 한 주가 지나 회의 셋의 요약이 통째로
+    // 없어진 것을 우연히 발견하게 됐다. 디스크는 알고 있었다.
+    do {
+        let tx = ["2026-09-02-1100-review", "2026-09-02-1700-sync", "2026-09-03-0900-standup",
+                  "2026-08-15-1000-old", "2026-09-02"]           // 마지막은 그날의 다이제스트
+        let sums = ["2026-09-02-1100-review"]
+        let missing = unsummarizedTranscripts(transcriptStems: tx, summaryStems: sums,
+                                              from: "2026-08-20", until: "2026-09-03-0800",
+                                              summariesSideBySide: false)
+        check("today: 요약이 없는 최근 회의를 최신 것부터 센다 (다이제스트·유예·창 밖은 빼고)",
+              missing == ["2026-09-02-1700-sync"]
+                  // 09-03 09:00 회의는 유예(until) 안이라 아직 실패가 아니다.
+                  && !missing.contains("2026-09-03-0900-standup")
+                  // 08-15는 창(from) 밖이다 — 14일을 넘겨 거슬러 가지 않는다.
+                  && !missing.contains("2026-08-15-1000-old")
+                  // 시각 없는 이름은 그날의 다이제스트다. 요약이 붙지 않는다.
+                  && !missing.contains("2026-09-02")
+                  // 나란히 저장하는 설정에서는 "<stem>-sum"이 그 회의의 요약이다.
+                  && unsummarizedTranscripts(transcriptStems: ["2026-09-02-1100-review"],
+                                             summaryStems: ["2026-09-02-1100-review-sum"],
+                                             from: "2026-08-20", until: "2026-09-03-0800",
+                                             summariesSideBySide: true).isEmpty)
+        // 창이 읽는 달은 최대 둘이다. 1 Hz 샘플러가 다달의 트리를 걷지 않는다는 약속은 여기 있다.
+        check("today: 백로그 창은 달 폴더 둘을 넘지 않는다",
+              summaryBacklogMonths(window: ("2026-09-01", "2026-09-03-0800")) == ["2026-09"]
+                  && summaryBacklogMonths(window: ("2026-08-20", "2026-09-03-0800")) == ["2026-08", "2026-09"]
+                  && transcriptPath(root: "/tx", stem: "2026-09-02-1700-sync")
+                  == "/tx/2026-09/2026-09-02-1700-sync.md")
+        var back = ok; back.unsummarized = ["/tx/2026-09/2026-09-02-1700-sync.md"]
+        back.summary = .idle
+        let bRow = todayHealth(back).first { $0.title == "Summaries missing" }
+        var offBack = back; offBack.summary = .off
+        check("today: 요약 백로그는 한 줄과 그 회의로 가는 버튼을 갖는다 (꺼 놨으면 줄도 없다)",
+              bRow?.level == .warn
+                  && bRow?.action == .openMeeting(transcript: "/tx/2026-09/2026-09-02-1700-sync.md")
+                  && healthActionChip(bRow!.action)?.id == "meeting"
+                  // 요약을 꺼 놨으면 없는 것이 정상이다 — 끄기로 한 기능을 고장이라 부르지 않는다.
+                  && todayHealth(offBack).first { $0.title == "Summaries missing" } == nil)
+    }
+
     // The dashboard drives the real view: rows render, layout is clean at BOTH the default and the
     // minimum window size, and each HealthAction maps to the RIGHT button (window wiring). One
     // input that exercises Test / Grant / Retry / no-button together.
@@ -117,45 +194,25 @@ func todaySelftests(_ check: (String, Bool) -> Void) {
     mix.capturedSilenceToday = true // dropped-metric: a "Recorded silence earlier" row must also open the log
     mix.tapFallbackToday = true     // #181: the fallback row must open the log too
     mix.notificationsDenied = true  // #33: a "Notifications off" row must render a Settings… deep-link
-    let tw = TodayWindow.shared
-    tw.loadFixtureForTest(todayHealth(mix))
-    var retriedTranscript: String?
-    tw.onRetrySummary = { retriedTranscript = $0 }
-    let retryClicked = tw.clickActionForTest(rowTitle: "Summary FAILED")
-    let issues = tw.layoutIssues() + tw.layoutIssuesAtMinSize()
-    check("today: window renders rows cleanly at default and min size, maps actions to buttons",
-          issues.isEmpty
-              && tw.actionButtonTitleForTest(rowTitle: "System audio is silent") == "Test…"
-              && tw.actionButtonTitleForTest(rowTitle: "Calendar") == "Grant…"
-              && tw.actionButtonTitleForTest(rowTitle: "Summary FAILED") == "Retry"
-              && tw.actionButtonTitleForTest(rowTitle: "Recorder was down earlier") == "Open log"   // not a dead affordance
-              && tw.actionButtonTitleForTest(rowTitle: "Recorded silence earlier") == "Open log"    // dropped-metric row
-              && tw.actionButtonTitleForTest(rowTitle: "Notifications") == "Settings…"              // #33 deep-link
-              && tw.actionButtonTitleForTest(rowTitle: "Microphone") == nil   // granted → no button
-              && retryClicked && retriedTranscript == "/tx/2026-07/x.md")
-    let oldRetryButton = tw.actionButtonForTest(rowTitle: "Summary FAILED")
-    var newerMix = mix
-    newerMix.summaryFailedTranscript = "/tx/2026-07/newer.md"
-    tw.loadFixtureForTest(todayHealth(newerMix))   // timer rebuilds while the old button is still tracking
-    retriedTranscript = nil
-    oldRetryButton?.performClick(nil)
-    check("today: a retained Retry button keeps its own transcript across a 1 Hz rebuild",
-          oldRetryButton != nil && retriedTranscript == "/tx/2026-07/x.md")
-    tw.loadFixtureForTest(todayHealth(mix))
-    tw.onRetrySummary = nil
-    // The stretch regression (user: "가로로만 겁내 길어"): a single-line detail label's intrinsic width
-    // (priority > 500) made the onscreen window GROW to the longest sentence (~950 pt). The headless
-    // guard pins the cause: the mix fixture's outage detail — the longest line — must actually WRAP
-    // (≥ 2 line heights ≈ 26 pt) at the 480 pt content width, instead of laying out as one line (~14 pt).
-    check("today: the longest detail wraps at the set width instead of stretching the window",
-          tw.detailHeightForTest(containing: "No recording for") >= 26)
+    func buttonTitle(_ rows: [HealthRow], _ title: String) -> String? {
+        rows.first { $0.title == title }.flatMap { healthActionChip($0.action)?.title }
+    }
+    let mixRows = todayHealth(mix)
+    check("today: every row maps to the button it deserves, and a healthy row has none",
+          buttonTitle(mixRows, "System audio is silent") == "Test…"
+              && buttonTitle(mixRows, "Calendar") == "Grant…"
+              && buttonTitle(mixRows, "Summary FAILED") == "Retry"
+              && buttonTitle(mixRows, "Recorder was down earlier") == "Open log"   // not a dead affordance
+              && buttonTitle(mixRows, "Recorded silence earlier") == "Open log"    // dropped-metric row
+              && buttonTitle(mixRows, "Notifications") == "Settings…"              // #33 deep-link
+              && buttonTitle(mixRows, "Microphone") == nil                         // granted → no button
+              && WebChrome.statusHTML(mixRows, hero: healthHero(mixRows)).contains("macrec-act:test"))
     // #33: the row shows ONLY on definitive denial (not undetermined), is a warn, and never background-alerts.
     check("today: notifications-off is a warn row, only when denied, and never a background alert",
           todayHealth({ var i = ok; i.notificationsDenied = true; return i }()).contains {
               $0.title == "Notifications" && $0.level == .warn && $0.suppressBackgroundAlert
           }
               && !todayHealth(ok).contains { $0.title == "Notifications" })   // default (not denied) → no row
-    for i in issues { elog("selftest: \(i)") }
 
     // #32: a closed window still warns — BAD conditions become notifications, DEBOUNCED (bad on two
     // consecutive samples) so a one-tick transient (an engine restart on schedule/calendar resume) never

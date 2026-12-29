@@ -28,6 +28,10 @@ struct HealthInputs {
     var runnerResolved = false
     var runnerName = ""
     var summary: SummaryActivity = .off
+    /// Recent transcripts with no summary — full paths, newest first. Empty when summaries are off.
+    var unsummarized: [String] = []
+    /// The transcript whose summary failed — the file "Retry" would re-run. Empty when there is
+    /// nothing to re-run (a failed daily digest, or a failure this process didn't see).
     var summaryFailedTranscript = ""
     var summaryRetryable = false
     var transcriptsToday = 0
@@ -62,8 +66,13 @@ enum CaptureTest: Equatable { case untested, captured, silent }
 enum HealthAction: Equatable {
     case none
     case grantPermissions
+    /// The Settings pane to land on, by its exact title. Naming a pane that doesn't exist is the same
+    /// defect as not naming one — `paneTitleForTest` asserts every name here resolves. The window used
+    /// to throw this away and open whatever pane was last selected, so "Settings…" on a whisper row and
+    /// on a summaries row went to the same place.
     case openSettings(pane: String)
     case retrySummary(transcript: String)
+    case openMeeting(transcript: String)
     case testCapture
     case showLog                    // open the app log (where the #27 "was DOWN" detail lives)
     case openNotificationSettings   // System Settings > Notifications (alerts are off)
@@ -150,17 +159,17 @@ func todayHealth(_ i: HealthInputs) -> [HealthRow] {
 
     // ---- Pipeline ----
     if i.modelReady {
-        rows.append(HealthRow(group: "Pipeline", title: "Model", detail: "\(i.modelName) · ready",
+        rows.append(HealthRow(group: "Pipeline", title: "Model", detail: healthDetail(i.modelName, "ready"),
                               level: .ok, action: .none))
     } else {
         rows.append(HealthRow(group: "Pipeline", title: "Model",
-                              detail: i.modelDownloading ? "\(i.modelName) · downloading…" : "\(i.modelName) · not downloaded",
+                              detail: healthDetail(i.modelName, i.modelDownloading ? "downloading…" : "not downloaded"),
                               level: i.modelDownloading ? .warn : .bad,
-                              action: i.modelDownloading ? .none : .openSettings(pane: "Model")))
+                              action: i.modelDownloading ? .none : .openSettings(pane: "Transcription")))
     }
     if !i.whisperResolved {
         rows.append(HealthRow(group: "Pipeline", title: "whisper-cli", detail: "Not found on PATH.",
-                              level: .bad, action: .openSettings(pane: "Transcripts")))
+                              level: .bad, action: .openSettings(pane: "Transcription")))
     }
     // The summary runner row — only meaningful when summaries are on.
     switch i.summary {
@@ -180,6 +189,16 @@ func todayHealth(_ i: HealthInputs) -> [HealthRow] {
                               action: !i.summaryRetryable || i.summaryFailedTranscript.isEmpty
                                   ? .none : .retrySummary(transcript: i.summaryFailedTranscript),
                               suppressBackgroundAlert: true))   // the pipeline already pushes its own "Summary failed"
+    }
+
+    // 요약이 조용히 사라진 것을 말해 준다. 실패 사실은 재시작하면 잊히고 재시도도 없으므로, 이
+    // 줄이 없으면 사용자는 우연히 발견하기 전까지 모른다. 요약을 꺼 놨으면 없는 게 정상이다.
+    if i.summary != .off, !i.unsummarized.isEmpty {
+        let n = i.unsummarized.count
+        rows.append(HealthRow(group: "Pipeline", title: "Summaries missing",
+                              detail: "\(n) meeting\(n == 1 ? "" : "s") from the last \(summaryBacklogDays) days "
+                                  + "ha\(n == 1 ? "s" : "ve") no summary. Nothing retries them on its own.",
+                              level: .warn, action: .openMeeting(transcript: i.unsummarized[0])))
     }
 
     // ---- Today ----
@@ -217,24 +236,10 @@ func healthAlerts(rows: [HealthRow], lastBad: Set<String>, alerted: Set<String>)
 
 private func pipelineRunnerRow(_ i: HealthInputs, detail: String) -> HealthRow {
     i.runnerResolved
-        ? HealthRow(group: "Pipeline", title: "Summary runner", detail: "\(i.runnerName) · \(detail)", level: .ok, action: .none)
+        ? HealthRow(group: "Pipeline", title: "Summary runner", detail: healthDetail(i.runnerName, detail),
+                    level: .ok, action: .none)
         : HealthRow(group: "Pipeline", title: "Summary runner", detail: "\(i.runnerName) not found on PATH.",
-                    level: .bad, action: .openSettings(pane: "Post-processing"))
-}
-
-/// The overall verdict the tray line and the dashboard header share — the WORST row wins, so the
-/// two surfaces can never contradict (enablement and action are one decision).
-func overallHealth(_ rows: [HealthRow]) -> (level: HealthLevel, line: String) {
-    guard let worst = rows.map(\.level).max() else { return (.ok, "No signals yet.") }
-    switch worst {
-    case .ok: return (.ok, "Everything's recording and healthy.")
-    case .warn:
-        let w = rows.first { $0.level == .warn }
-        return (.warn, w.map { "\($0.title): \($0.detail)" } ?? "Something needs attention.")
-    case .bad:
-        let b = rows.first { $0.level == .bad }
-        return (.bad, b.map { "\($0.title): \($0.detail)" } ?? "Something is broken.")
-    }
+                    level: .bad, action: .openSettings(pane: "Summaries"))
 }
 
 /// The tray menu's one-line health verdict for the menu-bar user who may never open Today — and, with
@@ -277,4 +282,116 @@ func todayOutputCounts(transcriptStems: [String], summaryStems: [String], day: S
         timestampedToday($0) && (summariesSideBySide ? $0.hasSuffix("-sum") : !$0.hasSuffix("-sum"))
     }.count
     return (transcripts, summaries)
+}
+
+/// 요약 백로그를 몇 일까지 거슬러 보는가. 전부 훑으면 1 Hz 샘플러가 다달의 트리를 걷게 되고,
+/// 하루만 보면 어제 실패한 것을 오늘 아침에 이미 잊는다.
+let summaryBacklogDays = 14
+/// 방금 끝난 회의를 실패로 부르지 않기 위한 유예. 요약은 트랜스크립트가 저장된 뒤에 돌기 시작하고,
+/// 세그먼트 자체가 한 시간까지 갈 수 있다 — 파일 이름의 시각은 그 세그먼트의 시작이다.
+let summaryBacklogSettleHours = 2
+
+/// 백로그를 볼 창: `from` 이후에 시작했고 `until` 이전에 시작한 회의. 둘 다 파일 이름의 모양
+/// ("2026-09-03", "2026-09-03-0800")이라 비교가 문자열이고, 달력은 이 한 곳에만 있다.
+func summaryBacklogWindow(now: Date, calendar: Calendar = .current) -> (from: String, until: String) {
+    let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX")
+    day.timeZone = calendar.timeZone; day.dateFormat = "yyyy-MM-dd"
+    let stamp = DateFormatter(); stamp.locale = Locale(identifier: "en_US_POSIX")
+    stamp.timeZone = calendar.timeZone; stamp.dateFormat = "yyyy-MM-dd-HHmm"
+    return (day.string(from: now.addingTimeInterval(-Double(summaryBacklogDays) * 86400)),
+            stamp.string(from: now.addingTimeInterval(-Double(summaryBacklogSettleHours) * 3600)))
+}
+
+/// 백로그가 읽을 달 폴더. 14일 창은 달 둘을 넘지 않는다 — "다달의 트리를 통째로 걷지 않는다"가
+/// 이 함수가 지키는 약속이고, 1 Hz로 도는 샘플러에서 그 약속은 값이 아니라 구조여야 한다.
+/// Pure + selftested.
+func summaryBacklogMonths(window: (from: String, until: String)) -> [String] {
+    let a = String(window.from.prefix(7)), b = String(window.until.prefix(7))
+    return a == b ? [a] : [a, b]
+}
+
+/// 파일 이름 → 트랜스크립트 경로. 달 폴더는 이름이 정한다. Pure + selftested.
+func transcriptPath(root: String, stem: String) -> String {
+    root + "/" + String(stem.prefix(7)) + "/" + stem + ".md"
+}
+
+/// 요약이 붙지 않은 최근 회의의 파일 이름 — 최신 것부터.
+///
+/// 회의별 요약은 실패하면 그걸로 끝이다: 재시도가 없고(다이제스트만 백오프로 다시 시도한다),
+/// 실패했다는 사실은 SummaryStatus의 슬롯 하나에 메모리로만 남아 앱을 다시 켜면 사라진다. 디스크는
+/// 안다 — 트랜스크립트는 있는데 요약이 없다. 아무도 그것을 말하지 않아서, 한 주가 지나 회의 셋의
+/// 요약이 통째로 없어진 것을 우연히 발견하게 됐다.
+///
+/// 경계는 문자열이다(`summaryBacklogWindow`). 이 함수 안에 시계를 두면 검사가 기계의 시간대를
+/// 읽게 된다. Pure + selftested.
+func unsummarizedTranscripts(transcriptStems: [String], summaryStems: [String],
+                             from: String, until: String, summariesSideBySide: Bool) -> [String] {
+    let haveSummary = Set(summaryStems.compactMap { s -> String? in
+        summariesSideBySide ? (s.hasSuffix("-sum") ? String(s.dropLast(4)) : nil)
+            : (s.hasSuffix("-sum") ? nil : s)
+    })
+    return transcriptStems
+        .filter { stem in
+            // 시각이 있는 것만 회의다 — 시각 없는 이름은 그날의 다이제스트이고 요약이 붙지 않는다.
+            guard !stem.hasSuffix("-sum"), let p = parseLibraryStem(stem), p.time != nil else { return false }
+            let started = String(stem.prefix(15))               // "2026-09-02-1100"
+            return p.day >= from && started <= until && !haveSummary.contains(stem)
+        }
+        .sorted(by: >)
+}
+
+/// "뭔가 잘못됐나"에 한 줄로 답한다. 모든 줄이 점을 달고 있으면 정작 봐야 할 한 줄이 나머지 열
+/// 줄과 똑같이 생기므로, 판정은 맨 위에서 한 번만 하고 아래 줄들은 그 경쟁에서 빠진다.
+/// 건강하면 지금 살아 있는 숫자를, 아니면 가장 나쁜 줄을 머리로 올리고 나머지는 세기만 한다.
+struct HealthHero: Equatable {
+    let headline: String
+    let detail: String
+    let level: HealthLevel
+    let action: HealthAction
+    /// 머리로 올린 줄의 자리. 화면은 그 줄을 아래에서 빼야 한다 — 같은 제목과 같은 버튼을 두 뼘
+    /// 아래에 한 번 더 그리는 것은 요약이 아니라 소음이다. 건강하면 올릴 줄이 없으므로 nil.
+    let promotedIndex: Int?
+}
+
+/// "name · state", or just the state when there is no name. Interpolating a name straight in front of
+/// the separator wrote a status line that began " · not downloaded" — a dangling middle dot reads as a
+/// missing word, and the reader can't tell whether the name failed to load or was never there.
+/// Pure + selftested.
+func healthDetail(_ name: String, _ state: String) -> String {
+    let n = name.trimmingCharacters(in: .whitespaces)
+    return n.isEmpty ? state : "\(n) · \(state)"
+}
+
+func healthHero(_ rows: [HealthRow]) -> HealthHero {
+    // 레벨이 같으면 먼저 온 줄이 이긴다 — todayHealth가 정한 순서(Capture가 앞)를 정렬이 뒤집지 않게.
+    let worst = rows.enumerated().max {
+        $0.element.level != $1.element.level ? $0.element.level < $1.element.level : $0.offset > $1.offset
+    }
+    guard let worst, worst.element.level != .ok else {
+        return HealthHero(headline: t("All good"), detail: "\(rows.count) \(t("checks"))",
+                          level: .ok, action: .none, promotedIndex: nil)
+    }
+    let row = worst.element
+    let others = rows.filter { $0.level != .ok }.count - 1
+    return HealthHero(headline: row.title,
+                      // 접미사가 창의 언어를 따른다. 한국어로 박아 두었더니 영어 화면에
+                      // "The engine isn't capturing. · 5건 더 있음"이 떴다.
+                      detail: others > 0 ? "\(row.detail) · \(others) \(t("more"))" : row.detail,
+                      level: row.level, action: row.action, promotedIndex: worst.offset)
+}
+
+/// 상태 줄의 행동을 화면이 쓸 수 있는 형태로. `id`는 웹 페이지가 돌려보내는 주소이고 `title`은
+/// 버튼 글자다. 한 함수가 둘 다 내므로 "버튼은 보이는데 눌러도 아무 데도 안 가는" 행동이 생길 수
+/// 없다 — 이 앱에서 반복된 결함이 정확히 그것이다.
+func healthActionChip(_ action: HealthAction) -> (id: String, title: String)? {
+    switch action {
+    case .none: return nil
+    case .grantPermissions: return ("grant", "Grant…")
+    case .openSettings: return ("settings", "Settings…")
+    case .retrySummary: return ("retry", "Retry")
+    case .openMeeting: return ("meeting", "Open…")   // id는 페이로드와 무관하게 고정 — 주소가 아니라 줄이 대상을 안다
+    case .testCapture: return ("test", "Test…")
+    case .showLog: return ("log", "Open log")
+    case .openNotificationSettings: return ("notifications", "Settings…")
+    }
 }

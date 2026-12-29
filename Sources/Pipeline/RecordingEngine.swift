@@ -266,7 +266,7 @@ final class RecordingEngine {
         }
         let policy = AudioArchivePolicy(rawDays: cfg.audioRawDays, totalDays: cfg.audioRetentionDays)
         guard let en = fm.enumerator(at: cfg.audioDir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        var deleted = 0, archived = 0
+        var deleted = 0, archived = 0, tidied = 0
         var budget = 12   // bound conversions per sweep (~1 s each) — transcription shares this queue
         for case let u as URL in en {
             let ext = u.pathExtension.lowercased()
@@ -277,19 +277,36 @@ final class RecordingEngine {
             switch policy.tier(ageDays: a) {
             case .deleted:
                 try? fm.removeItem(at: u); deleted += 1
-            case .compressed where ext == "wav" && budget > 0:
-                budget -= 1   // count ATTEMPTS — a batch of corrupt WAVs must not afconvert forever
+            case .compressed where ext == "wav":
                 let out = u.deletingPathExtension().appendingPathExtension("m4a")
-                if AudioArchiver.compress(u, to: out) {
+                func bytes(_ url: URL) -> Int {
+                    (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0
+                }
+                switch wavArchiveAction(due: true, wavBytes: bytes(u), archiveBytes: bytes(out)) {
+                case .dropEmpty:
+                    try? fm.removeItem(at: u); tidied += 1
+                case .dropRedundant:
+                    // 트랜스크립트가 아직 .wav를 가리키고 있으면 먼저 옮겨 붙인다 — 압축이
+                    // 성공했을 때 하는 일과 같다.
                     relinkTranscriptAudio(from: u)
-                    try? fm.removeItem(at: u)
-                    archived += 1
+                    try? fm.removeItem(at: u); tidied += 1
+                case .compress where budget > 0:
+                    budget -= 1   // count ATTEMPTS — a batch of corrupt WAVs must not afconvert forever
+                    if AudioArchiver.compress(u, to: out) {
+                        relinkTranscriptAudio(from: u)
+                        try? fm.removeItem(at: u)
+                        archived += 1
+                    }
+                case .compress, .leave: break
                 }
             default: break
             }
         }
-        if deleted > 0 || archived > 0 {
-            elog("engine: retention — deleted \(deleted) audio file(s), AAC-compressed \(archived) (raw>\(cfg.audioRawDays)d)")
+        if deleted > 0 || archived > 0 || tidied > 0 {
+            // tidied: 압축할 것이 없어서 치운 WAV(빈 파일, 또는 이미 .m4a가 있는 잔여물). 이것이
+            // 안 보이면 "매번 실패하는 재시도"가 조용히 영원히 돈다.
+            elog("engine: retention — deleted \(deleted) audio file(s), AAC-compressed \(archived), "
+                + "tidied \(tidied) leftover WAV(s) (raw>\(cfg.audioRawDays)d)")
         }
     }
 

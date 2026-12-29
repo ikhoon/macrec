@@ -249,6 +249,14 @@ enum WebDetail {
                 out.append("<li>" + inline(item.text, baseURL: baseURL) + "</li>")
                 continue
             }
+            // 목록 항목의 이어지는 줄. 요약은 한 줄에 다 안 들어가면 들여쓴 다음 줄로 넘어가는데,
+            // 그 줄을 문단으로 떼어내면 불릿 밖으로 튀어나와 왼쪽 끝에 홀로 앉는다 — 실제 요약을
+            // 렌더해서 눈으로 잡은 결함이다. 들여쓴 줄만 이어붙인다: 들여쓰지 않은 줄은 목록이
+            // 끝나고 시작된 새 문단이다.
+            if !listStack.isEmpty, raw.hasPrefix(" "), let last = out.last, last.hasSuffix("</li>") {
+                out[out.count - 1] = String(last.dropLast(5)) + " " + inline(line, baseURL: baseURL) + "</li>"
+                continue
+            }
             closeLists()
             out.append("<p>" + inline(line, baseURL: baseURL) + "</p>")
         }
@@ -435,12 +443,6 @@ final class WebSpikeRenderer: NSObject, WKNavigationDelegate {
         case .openExternally, .appEvent, .deny: decisionHandler(.cancel)   // the spike routes nowhere
         }
     }
-}
-
-/// Does this row have a document to read? Everything that does renders web; an audio-only row
-/// has none and gets the plain message pane instead.
-func libraryRowHasDocument(kind: LibraryEntry.Kind) -> Bool {
-    kind != .audio
 }
 
 /// The Library detail's web surface (W1: Summary only).

@@ -116,6 +116,17 @@ func missingCredentialLabels(engines: [LiveEngine], engineEnabled: (LiveEngine) 
     return out
 }
 
+/// What THIS Save just broke — the labels missing a credential now that weren't missing before it.
+///
+/// The warning is a change notice, not a state check. Written as a state check it fired on every Save
+/// for as long as the engine stayed on without a key, so changing the transcript folder popped an alert
+/// about OpenAI. The standing signal already lives beside the switch (`notReadyReason`); the modal's
+/// only job is the moment the user creates the condition — turning an engine on, or clearing its key.
+/// Pure + selftested.
+func newlyMissingCredentials(before: [String], after: [String]) -> [String] {
+    after.filter { !before.contains($0) }
+}
+
 /// The engine a popup index refers to. It indexes the FILTERED list the popup was built from — reading
 /// `LiveEngine.allCases[index]` selected the wrong engine the moment any engine was left out of the
 /// menu. Pure + selftested.

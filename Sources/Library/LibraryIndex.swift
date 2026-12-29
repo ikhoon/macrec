@@ -44,15 +44,22 @@ func libraryDeletionSet(_ e: LibraryEntry) -> [URL] {
     return urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
 }
 
-/// The entry to select for a given file `target` — the tray "summary:" row's in-app destination.
-/// A transcript row matches when the target IS its summary (so the Summary view opens on it); any row
-/// matches when the target is its own file (a digest, or a summary opened by its own path). Returns the
-/// row's transcript URL + kind (what `reselect` keys on). Pure + selftested; path-standardized so a
-/// `/private` or symlinked path still matches.
-func libraryEntryToSelect(days: [LibraryDay], target: URL) -> (url: URL, kind: LibraryEntry.Kind)? {
+/// 지목한 파일이 앉은 자리 — 트레이의 "요약 준비됨"이 앱 안에서 열리는 길이다.
+///
+/// URL이 아니라 자리(day + index)로 돌려준다. 한 파일이 두 행에 걸릴 수 있어서 URL만으로는 행을
+/// 못 짚고, 창의 선택 신원도 자리이기 때문이다. `isSummary`는 지목된 것이 그 행의 요약 파일이라는
+/// 뜻이다 — 그러면 요약을 열어야 알림이 가리킨 문서와 실제로 열리는 문서가 같다.
+/// `/private`나 심링크를 지나온 경로도 표준화해서 맞춘다. 못 찾으면 nil이고, 그때 창은 보던
+/// 자리를 그대로 둔다.
+func libraryEntryToSelect(days: [LibraryDay], target: URL)
+    -> (day: String, index: Int, kind: LibraryEntry.Kind, isSummary: Bool)?
+{
     let t = target.standardizedFileURL.path
-    for e in days.flatMap(\.entries) where e.summaryURL?.standardizedFileURL.path == t || e.url.standardizedFileURL.path == t {
-        return (e.url, e.kind)
+    for d in days {
+        for (i, e) in d.entries.enumerated() {
+            if e.url.standardizedFileURL.path == t { return (d.day, i, e.kind, false) }
+            if e.summaryURL?.standardizedFileURL.path == t { return (d.day, i, e.kind, true) }
+        }
     }
     return nil
 }
@@ -219,4 +226,22 @@ func searchSnippet(_ body: String, term: String, context: Int = 40) -> String? {
     if start > line.startIndex { snip = "… " + snip }
     if end < line.endIndex { snip += " …" }
     return snip
+}
+
+/// 문서 첫 줄의 H1이 파일 이름을 그대로 옮겨 적은 것이면 걷어낸다.
+///
+/// 파이프라인이 파일 이름으로 H1을 무조건 붙이고 있었고, 러너도 대개 자기 제목을 쓴다. 그래서
+/// 볼트의 요약과 다이제스트에는 제목이 둘씩 쌓였다 — 슬러그 하나, 사람이 읽는 문장 하나.
+/// 파이프라인은 고쳤지만 이미 저장된 200개는 그대로이므로, 화면에서 걷어낸다.
+///
+/// 슬러그와 "같다"는 판정은 좁게 한다: 그대로거나, 하이픈을 공백으로 편 것. 진짜 제목을 지우는
+/// 것보다 슬러그 하나를 남기는 편이 훨씬 낫다.
+func strippedSlugHeading(_ text: String, stem: String) -> String {
+    var lines = text.components(separatedBy: "\n")
+    guard let first = lines.first, first.hasPrefix("# ") else { return text }
+    let head = String(first.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+    guard head == stem || head == stem.replacingOccurrences(of: "-", with: " ") else { return text }
+    lines.removeFirst()
+    while lines.first?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeFirst() }
+    return lines.joined(separator: "\n")
 }

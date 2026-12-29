@@ -1035,6 +1035,10 @@ func relativePath(fromDir: URL, toFile: URL) -> String {
 
 /// Filesystem-safe short slug from an event title (for the transcript filename). Keeps letters
 /// (incl. Hangul/CJK) and digits; turns spaces into '-'; drops punctuation/emoji; caps length.
+/// 파일 이름에 들어갈 제목의 최대 길이. 이름이 곧 제목이라(목록·달력·문서 머리가 전부 이것을
+/// 읽는다) 자르는 자리는 단어 경계여야 한다.
+let slugMaxLength = 40
+
 func slugify(_ s: String) -> String {
     var out = ""
     for ch in s {
@@ -1043,7 +1047,15 @@ func slugify(_ s: String) -> String {
     }
     while out.contains("--") { out = out.replacingOccurrences(of: "--", with: "-") }
     out = out.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-    if out.count > 40 { out = String(out.prefix(40)).trimmingCharacters(in: CharacterSet(charactersIn: "-")) }
+    // Cut at a word boundary, not mid-word. The name IS the title everywhere it is read (the list,
+    // the month grid, the document head), and a title that ends "…Platform wid" reads as corrupted
+    // rather than shortened. Fall back to the hard cut when one word alone is longer than the cap.
+    if out.count > slugMaxLength {
+        let cut = String(out.prefix(slugMaxLength + 1))
+        let atWord = cut.lastIndex(of: "-").map { String(cut[cut.startIndex ..< $0]) }
+        out = (atWord?.count ?? 0) >= slugMaxLength / 2 ? atWord! : String(out.prefix(slugMaxLength))
+        out = out.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
     return out.isEmpty ? "meeting" : out
 }
 
@@ -1357,7 +1369,6 @@ func printMacrecHelp() {
       settings-snapshot [dir] render every Settings pane to a PNG (UI test kit; needs a GUI session)
       icon-snapshot [dir]     render the menu-bar brand mark (recording/voice/paused) to PNGs
       caption-snapshot [dir]  render the live caption overlay at 3 opacities (UI test kit)
-      library-snapshot [dir]  render the Library window over fixture data (UI test kit)
       sweep                  run one retention/archive pass (WAV→AAC tiers) and exit
                              [--audio-dir D] [--transcripts-dir D] [--raw-days N] [--keep-days N]
       tap-probe [secs] [--tap-only]  start only the system-audio tap, play a test tone, report whether it
@@ -1394,7 +1405,7 @@ public enum App {
         // build would raise an authorization prompt per read) and a throwaway defaults suite (the overlay
         // persisted its opacity and subtitle mode into the user's settings).
         if let a = args.first, ["selftest", "settings-snapshot", "icon-snapshot", "caption-snapshot",
-                                "library-snapshot", "today-snapshot"].contains(a) {
+                                "web-window", "web-click"].contains(a) {
             Keychain.disabled = true
             Pref.useEphemeralStoreForTest()
         }
@@ -1416,10 +1427,10 @@ public enum App {
         // Diagnostic / UI-test-kit subcommands — bodies live in Sources/App/Subcommands.swift.
         if args.first == "tap-probe" { runTapProbeSubcommand(args) }
         if args.first == "webview-spike" { runWebviewSpikeSubcommand(args) }
+        if args.first == "web-window" { runWebWindowSnapshotSubcommand(args) }
+        if args.first == "web-click" { runWebClickSubcommand(args) }
         if args.first == "sweep" { runSweepSubcommand(args) }
         if args.first == "settings-snapshot" { runSettingsSnapshotSubcommand(args) }
-        if args.first == "library-snapshot" { runLibrarySnapshotSubcommand(args) }
-        if args.first == "today-snapshot" { runTodaySnapshotSubcommand(args) }
         if args.first == "caption-snapshot" { runCaptionSnapshotSubcommand(args) }
         if args.first == "icon-snapshot" { runIconSnapshotSubcommand(args) }
 

@@ -4,6 +4,55 @@ import EventKit
 import Foundation
 
 func pipelineSelftests(_ check: (String, Bool) -> Void) {
+    // 파일 이름이 곧 제목이다 — 목록·달력·문서 머리가 전부 이것을 읽는다. 그래서 자르는 자리는
+    // 단어 경계여야 한다. 실제 라이브러리에 단어 중간에서 끊긴 이름이 있었고("… Platform wid"),
+    // 그건 짧아진 제목이 아니라 깨진 제목으로 읽힌다.
+    check("slugify: 길면 단어 경계에서 자른다 (단어 중간에서 끊지 않는다)",
+          slugify("Second incident review 2026 07 28 platform wide outage")
+              == "Second-incident-review-2026-07-28"
+              // 한 단어가 통째로 한도를 넘으면 어쩔 수 없이 자른다 — 자르지 않으면 이름이 무한해진다.
+              && slugify(String(repeating: "a", count: 60)).count == slugMaxLength
+              // 짧은 것은 그대로.
+              && slugify("team weekly sync") == "team-weekly-sync"
+              && slugify("") == "meeting"
+              // 자른 뒤 하이픈이 남지 않는다.
+              && !slugify("word word word word word word word word word").hasSuffix("-"))
+
+    // The sidecar's numbers are the APP's, never the runner's. A model asked how long a meeting ran
+    // will answer plausibly and wrongly, so length and speaker share are measured from the stamps the
+    // transcript already carries — and measured in TIME, not characters, so a fast talker and a slow
+    // one are compared on the axis that matters.
+    do {
+        let t = """
+        [09:00:00] Me: 시작하겠습니다.
+        [09:00:20] Them: 네 좋습니다.
+        [09:02:00] Me: 그럼 넘어가죠.
+        [09:03:00] Them: 동의합니다.
+        """
+        let f = transcriptFacts(t)
+        // 09:00:00 → 09:03:00. Them's first turn is 100s of wall clock but ONE utterance, so the cap
+        // holds it to 60 — without that, a lunch break lands in someone's share as speech.
+        check("digest facts: span and per-speaker seconds come from the stamps, one utterance capped",
+              f?.seconds == 180 && f?.startSeconds == 32400
+                  && f?.speech["Me"] == 20 + 60 && f?.speech["Them"] == 60)
+        // A single stamp cannot describe a span, and no stamps at all is not a transcript.
+        check("digest facts: a transcript that cannot be measured returns nothing, not zero",
+              transcriptFacts("[09:00:00] Me: 혼잣말") == nil && transcriptFacts("스탬프 없음") == nil)
+        // Across midnight the span rolls over instead of going negative.
+        check("digest facts: a meeting crossing midnight has a positive span",
+              transcriptFacts("[23:59:00] Me: 하나\n[00:01:00] Them: 둘")?.seconds == 120)
+        // facts is attached to a VALIDATED sidecar and replaces any earlier one; an unparseable
+        // sidecar is refused rather than rewritten.
+        let base = validateStructuredDigest("{\"date\":\"2026-03-02\",\"decisions\":[]}", day: "2026-03-02")
+        let facts = digestFactsObject(meetings: [("킥오프", f!)])
+        let merged = base.flatMap { attachDigestFacts($0, facts: facts) }
+        check("digest facts: attached to the sidecar without touching what the runner wrote",
+              merged?.contains("\"recordedSeconds\":180") == true
+                  && merged?.contains("\"date\":\"2026-03-02\"") == true
+                  && merged?.contains("\"speaker\":\"Me\"") == true
+                  && attachDigestFacts("not json", facts: facts) == nil)
+    }
+
     // Transcription hints: parsing (comma/newline/#comment), case-insensitive dedupe, cap.
     check("hints: parse comma/newline + comments",
           parseHintTerms("Kubernetes, gRPC\n# note\n김철수\n\n") == ["Kubernetes", "gRPC", "김철수"])
@@ -647,7 +696,10 @@ func pipelineSelftests(_ check: (String, Bool) -> Void) {
                                        outPath: "/d/2026-07/x.md") ?? ""
     check("digest: invocation cats inputs into the runner; H1 = file name; promote on success",
           digCmd.hasPrefix("mkdir -p '/d/2026-07' && cat '/s/a.md' '/s/b'\\''s.md' | claude --safe-mode -p 'P' > '/d/2026-07/x.md.partial'")
-          && digCmd.contains("&& { printf '# %s\\n\\n' 'x'; cat '/d/2026-07/x.md.partial'; }")
+          // 러너가 이미 H1을 쓴 경우에는 우리가 안 붙인다. 예전에는 무조건 붙여서 볼트의 모든
+          // 요약·다이제스트에 H1이 둘씩 쌓였다 — 제목이 둘이면 깨진 문서로 읽힌다.
+          && digCmd.contains("&& { head -n 1 '/d/2026-07/x.md.partial' | grep -q '^# '"
+              + " || printf '# %s\\n\\n' 'x'; cat '/d/2026-07/x.md.partial'; }")
           && digCmd.contains("&& mv '/d/2026-07/x.md.partial2' '/d/2026-07/x.md'")
           && dailyDigestInvocation(runner: .claude, prompt: "P", inputs: [], outPath: "/d/x.md") == nil)
     // Tail-scheduler decision — both timing regressions ("not real-time" = timer wait,
@@ -956,6 +1008,18 @@ func pipelineSelftests(_ check: (String, Bool) -> Void) {
           [7, 90, 180, 365, 730, 0].allSatisfy {
               AudioArchivePolicy.parseRetentionDays(AudioArchivePolicy.retentionTitle($0)) == $0
           })
+    // 압축할 수 없는 WAV가 매 스윕마다 afconvert를 다시 부르고 있었다. 실제 파일이 증거다:
+    // 0바이트 .wav 옆에 이미 완성된 15MB .m4a가 있었고, 앱을 켤 때마다 "Couldn't open input
+    // file"이 로그에 찍혔다 — 두 주 동안. 스윕당 시도 횟수는 묶여 있었지만 스윕의 연속은 아니었다.
+    check("audio archive: 압축할 수 없는 WAV는 다시 시도하지 않고 치운다",
+          // 그 실제 파일: 바이트 없음 + 아카이브 있음.
+          wavArchiveAction(due: true, wavBytes: 0, archiveBytes: 15_000_000) == .dropEmpty
+              // 아카이브가 이미 있으면 WAV는 잔여물이다 — 압축이 성공했을 때 지웠을 바로 그 파일.
+              && wavArchiveAction(due: true, wavBytes: 1_000_000, archiveBytes: 15_000_000) == .dropRedundant
+              // 아카이브가 0바이트면 아카이브가 아니다(죽은 변환이 남긴 껍데기).
+              && wavArchiveAction(due: true, wavBytes: 1_000_000, archiveBytes: 0) == .compress
+              // 때가 아니면 아무것도 안 한다.
+              && wavArchiveAction(due: false, wavBytes: 0, archiveBytes: 0) == .leave)
     // Real afconvert round-trip — would have caught 64 kbps being rejected ('!dat') at 16 kHz
     // mono. Also proves the retention clock survives archiving (mdate carried over).
     do {

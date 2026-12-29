@@ -327,7 +327,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         case .reveal(let path):
             // Show the summary IN-APP (Library renders the markdown) rather than bouncing to Finder —
             // the user reaches for the note, not the file (user request).
-            LibraryWindow.shared.show(selecting: URL(fileURLWithPath: path))
+            WebWindow.shared.show(selecting: URL(fileURLWithPath: path))
         case .explain(let file, let reason):
             NSApp.activate(ignoringOtherApps: true)
             let a = NSAlert()
@@ -428,8 +428,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 self?.lastSavedLine.title = "✓ \(msg)"; self?.lastSavedLine.isHidden = false
                 if self?.paused == false { self?.statusLine.title = "● Recording · mic + system audio" }
                 self?.pushFlushOutcomeIfNeeded(msg)
-                LibraryWindow.shared.noteLibraryChanged()   // a new file just landed — refresh the open library
-                TodayWindow.shared.noteChanged()             // the Today counts changed
+                WebWindow.shared.noteLibraryChanged()        // a new file just landed — refresh the open library
+                WebWindow.shared.noteLibraryChanged()        // 상태의 오늘 숫자도 같이 바뀐다
             }
         }
         engine = eng
@@ -472,35 +472,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
     }
 
-    @objc private func openLibrary() { LibraryWindow.shared.show() }
+    // 섹션을 지정해서 연다. 안 그러면 상태 화면을 보다 닫은 뒤 "Library…"를 눌러도 상태가 뜬다 —
+    // 메뉴 항목의 이름이 거짓말이 된다.
+    @objc private func openLibrary() { WebWindow.shared.show(section: "library") }
 
     @objc private func openToday() {
-        let t = TodayWindow.shared
-        t.sampleInputs = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
-        t.onGrant = { [weak self] in self?.grantPermissions() }
-        t.onOpenSettings = { [weak self] _ in self?.openSettings() }
-        wireSummaryRetry(to: t)
-        t.onTestCapture = { [weak self] in self?.runCaptureTest() }
-        t.onShowLog = { [weak self] in self?.showLog() }
-        t.onOpenNotificationSettings = {
-            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") { NSWorkspace.shared.open(u) }
-        }
-        t.onWillRefresh = { [weak self] in self?.refreshToolCacheAsync() }
-        refreshToolCacheAsync()   // warm the cache before the first render
-        refreshNotifAuth()        // and the notification-auth verdict (#33)
-        t.show()
+        refreshToolCacheAsync()
+        refreshNotifAuth()
+        WebWindow.shared.show(section: "status")
     }
-
-    private func wireSummaryRetry(to window: TodayWindow) {
-        window.onRetrySummary = { [weak self] transcript in self?.retrySummary(transcript) }
-    }
-
-    private func retrySummary(_ transcript: String) {
-        let url = URL(fileURLWithPath: transcript)
-        if let route = summaryRetryRouteForTest { route(url) } else { LibraryWindow.shared.rerunSummary(transcript: url) }
-    }
-
-    func wireSummaryRetryForTest(to window: TodayWindow) { wireSummaryRetry(to: window) }
 
     /// The definitive muted-tap check: play a tone and see whether the RUNNING recorder's system
     /// level responds. Passive sampling can't tell a quiet room from a dead tap; this can. Runs off
@@ -508,7 +488,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     private func runCaptureTest() {
         guard engine?.running == true else {   // nothing is recording → the test can't observe capture
             todayCaptureTest = .untested
-            TodayWindow.shared.noteChanged()
+            WebWindow.shared.noteLibraryChanged()
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -526,7 +506,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             let verdict: CaptureTest = peak > 0.02 ? .captured : .silent
             DispatchQueue.main.async {
                 self?.todayCaptureTest = verdict
-                TodayWindow.shared.noteChanged()
+                WebWindow.shared.noteLibraryChanged()
             }
         }
     }
@@ -541,7 +521,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
                 guard let self, self.notifDenied != denied else { return }
                 self.notifDenied = denied
                 elog("notify: authorization \(denied ? "denied — alerts won't reach the user" : "allowed")")
-                TodayWindow.shared.noteChanged()
+                WebWindow.shared.noteLibraryChanged()
             }
         }
     }
@@ -552,7 +532,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
     /// transient boot states; an open window is already showing them, so don't double-signal.
     private func checkHealthAlerts() {
         refreshNotifAuth()   // keep the "notifications off" verdict fresh even while the window is closed
-        guard Date().timeIntervalSince(launchedAt) > 90, !TodayWindow.shared.isVisible else { return }
+        guard Date().timeIntervalSince(launchedAt) > 90, !WebWindow.shared.statusIsShowing else { return }
         // Keep whisper/runner resolution warm so "not found" can alert too — but on a 5-min window, not
         // the interactive 30s one: a resolved tool almost never un-resolves mid-run, so re-spawning two
         // login shells every tick forever is wasted background churn (review finding).
@@ -584,17 +564,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         // resolved so a healthy setup doesn't flash red on first open.
         let tools = toolCache?.value ?? (whisper: true, runner: true)
         h.whisperResolved = tools.whisper; h.runnerResolved = tools.runner
+        let ppMode = effectivePostProcessMode(rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
+                                              shellCmd: Pref.postProcessCommand)
+        h.now = Date()
         let day = todayString()
         let txDir = Pref.str(Pref.txtDir, "MR_TRANSCRIPTS_DIR", NSHomeDirectory() + "/Documents/macrec/transcripts")
         let summary = SummaryStatus.shared.snapshot
-        h.summary = summary.0
-        let postProcessMode = effectivePostProcessMode(
-            rawMode: Pref.explicit(Pref.postProcessMode, "MR_POST_PROCESS_MODE"),
-            shellCmd: Pref.postProcessCommand)
+        h.summary = ppMode == .off ? .off : summary.0
         if let failed = summary.2, FileManager.default.fileExists(atPath: failed),
            libraryCanIndexTranscript(path: failed, transcriptsDir: txDir) {
             h.summaryFailedTranscript = failed
-            h.summaryRetryable = postProcessWritesSummaryFile(postProcessMode)
+            h.summaryRetryable = postProcessWritesSummaryFile(ppMode)
         }
         let sumPref = Pref.explicit(Pref.summaryOut, "MR_SUMMARY_OUT")
         let sideBySide = sumPref.isEmpty
@@ -602,10 +582,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         // Only this month's folder can hold today's files — don't walk the whole multi-month tree
         // every 1 Hz tick (review finding).
         let month = String(day.prefix(7))
-        let counts = todayOutputCounts(transcriptStems: stemsInMonth(txDir, month: month),
-                                       summaryStems: stemsInMonth(sumDir, month: month),
+        let txStems = stemsInMonth(txDir, month: month)
+        let sumStems = stemsInMonth(sumDir, month: month)
+        let counts = todayOutputCounts(transcriptStems: txStems, summaryStems: sumStems,
                                        day: day, summariesSideBySide: sideBySide)
         h.transcriptsToday = counts.transcripts; h.summariesToday = counts.summaries
+        // 요약 백로그. 창은 14일이라 달 폴더 둘을 넘지 않는다 — 다달의 트리 전체를 걷는 것과는
+        // 다르다. 요약이 꺼져 있으면 세지도 않는다(디렉터리 읽기 둘을 아끼는 것도 있다).
+        if h.summary != .off {
+            let win = summaryBacklogWindow(now: h.now)
+            // 이 달은 방금 읽었다 — 창이 지난달까지 걸칠 때만 한 번 더 읽는다.
+            let extra = summaryBacklogMonths(window: win).filter { $0 != month }
+            let tx = txStems + extra.flatMap { stemsInMonth(txDir, month: $0) }
+            let sums = sumStems + extra.flatMap { stemsInMonth(sumDir, month: $0) }
+            h.unsummarized = unsummarizedTranscripts(transcriptStems: tx, summaryStems: sums,
+                                                     from: win.from, until: win.until,
+                                                     summariesSideBySide: sideBySide)
+                .map { transcriptPath(root: txDir, stem: $0) }
+        }
         h.digestEnabled = Pref.bool(Pref.dailyDigest, "MR_DAILY_DIGEST", false)
         h.digestTime = Pref.str(Pref.dailyDigestTime, "MR_DAILY_DIGEST_TIME", "20:00")
         h.digestRanToday = Pref.explicit(Pref.dailyDigestLastRun, "") == todayString()
@@ -613,7 +607,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         h.capturedSilenceToday = CaptureSilence.detectedToday()
         h.tapFallbackToday = TapFallback.detectedToday()
         h.notificationsDenied = notifDenied
-        h.now = Date()
         return h
     }
 
@@ -650,7 +643,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
             DispatchQueue.main.async {
                 self.toolCache = ((w, r), Date())
                 self.toolCacheRefreshing = false
-                TodayWindow.shared.noteChanged()
+                WebWindow.shared.noteLibraryChanged()
             }
         }
     }
@@ -875,8 +868,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
         }
     }
 
-    @objc private func openSettings() {
+    @objc private func openSettings() { showSettings(pane: nil) }
+
+    /// `pane` is the exact title of the pane to land on — the status row that sent us here knows which
+    /// setting it is about, and dropping that named a window instead of a place.
+    private func showSettings(pane: String?) {
         if settingsWC == nil { settingsWC = SettingsWindowController(onSave: { [weak self] in self?.restartEngine() }) }
+        if let pane { settingsWC?.selectPane(titled: pane) }
         settingsWC?.showWindow(nil)
         settingsWC?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -928,24 +926,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMe
 
     /// Wire the main window's Status pane to the same sample + actions the Status window uses.
     private func wireMainWindowHealth() {
-        LibraryWindow.shared.healthSample = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
-        LibraryWindow.shared.onHealthAction = { [weak self] action in self?.performHealthAction(action) }
-    }
-
-    private func performHealthAction(_ action: HealthAction) {
-        switch action {
-        case .grantPermissions: grantPermissions()
-        case .openSettings: openSettings()
-        case .retrySummary(let transcript): retrySummary(transcript)
-        case .testCapture: runCaptureTest()
-        case .showLog: showLog()
-        case .openNotificationSettings:
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.notifications")!)
-        case .none: break
+        WebWindow.shared.healthSample = { [weak self] in self?.sampleHealth() ?? HealthInputs() }
+        WebWindow.shared.scanForWindow = { scanRealLibrary() }
+        WebWindow.shared.runSummaryCommand = { cmd, done in runPostProcessCommand(cmd, completion: done) }
+        WebWindow.shared.wireLibrary()
+        if #available(macOS 26, *) {
+            WebWindow.shared.liveIsActive = { LiveCaptions.shared.active }
+            WebWindow.shared.onToggleLive = { _ in LiveCaptions.shared.toggle() }
+        }
+        WebWindow.shared.onHealthAction = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .grantPermissions: grantPermissions()
+            case .openSettings(let pane): showSettings(pane: pane)
+            case .retrySummary(let path):
+                WebWindow.shared.rerunSummary(transcript: URL(fileURLWithPath: path))
+            case .openMeeting(let path):
+                WebWindow.shared.show(selecting: URL(fileURLWithPath: path))
+            case .testCapture: runCaptureTest()
+            case .showLog: showLog()
+            case .openNotificationSettings:
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.notifications")!)
+            case .none: break
+            }
         }
     }
-
-    func performHealthActionForTest(_ action: HealthAction) { performHealthAction(action) }
 
     /// Open the tray menu programmatically (when the app is clicked in /Applications).
     @objc private func openMenu() {

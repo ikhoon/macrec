@@ -22,6 +22,22 @@ final class WrappingLabel: NSTextField {
             invalidateIntrinsicContentSize()
         }
     }
+
+    /// The height the text really needs at the width we really have.
+    ///
+    /// `preferredMaxLayoutWidth` alone was not enough: AppKit measured the cell once and kept the
+    /// answer, so a caption could sit at the right width (529pt) with the height of the wrong one
+    /// (14pt for text needing 28pt) and quietly lose its last line — the Gladia row read "Add the API
+    /// key below to use this" and stopped. Deriving the height from the current bounds every time
+    /// leaves nothing to go stale.
+    override var intrinsicContentSize: NSSize {
+        var size = super.intrinsicContentSize
+        guard let cell, bounds.width > 1 else { return size }
+        let fits = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: bounds.width,
+                                                   height: .greatestFiniteMagnitude))
+        size.height = max(size.height, fits.height)
+        return size
+    }
 }
 
 /// A secondary wrapping caption (row descriptions, section notes) that self-sizes to its width.

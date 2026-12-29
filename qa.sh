@@ -399,33 +399,55 @@ s10quit() {
   launchctl kickstart "gui/$(id -u)/com.ikhoon.macrec" 2>/dev/null || true
 }
 
-# ---- s11 — the INSTALLED binary renders the Library window in both appearances (real GUI) -----------
-# Tier-2 for UI/library changes: the pure decisions ride `macrec selftest`, but only running the real
-# deployed .app in a real GUI session proves the window it renders is not blank/broken. The subcommand
-# uses fixture data (no real meeting names) and a throwaway store, so it never touches the user's state.
+# ---- s11 — 설치된 바이너리가 웹 창의 모든 화면을 실제로 그린다 (진짜 GUI) --------------------
+# UI 변경의 Tier-2: 순수 결정은 `macrec selftest`가 보지만, 실제로 배포된 .app이 진짜 GUI 세션에서
+# 그리는 화면이 비어 있지 않다는 것은 이것만 증명한다. 픽스처 데이터 + 일회용 저장소라 사용자
+# 상태를 건드리지 않는다. 빈 PNG는 subcommand가 스스로 실패시킨다(snapshotIsBlank).
+#
+# 예전에는 AppKit LibraryWindow를 렌더하는 library-snapshot이었다. 그 창을 지웠으므로 같은 자리를
+# 웹 창이 받는다 — 검사를 줄이지 않고 옮긴 것이다.
 s11() {
-  print -r -- "s11: Library and Today snapshots render in dark+light (installed binary, real GUI)"
+  print -r -- "s11: web-window가 열세 화면을 모두 그린다 (설치된 바이너리, 진짜 GUI)"
   local bin="/Applications/macrec.app/Contents/MacOS/macrec"
-  if [[ ! -x "$bin" ]]; then skip "s11: signed app is not installed at /Applications/macrec.app"; return; fi
-  local dir="$SCRATCH/shots" today="$SCRATCH/today-shots" out today_out n today_n
-  out=$("$bin" library-snapshot "$dir" 2>&1)
-  today_out=$("$bin" today-snapshot "$today" 2>&1)
-  # 18 shots = {dark,light} × {main, daily, live, status, search, month, month-wide, month-small,
-  # summary-web}; the month grid renders at THREE window sizes (a single size hid real breakage),
-  # and the summary-web shot is the W1 WKWebView surface via its async harness. A blank/missing
-  # mode FAILS the subcommand (snapshotIsBlank refuses an empty PNG), so exit-0 + 18 ≡ real.
+  [[ -x "$bin" ]] || bin="./macrec-stage.app/Contents/MacOS/macrec"
+  if [[ ! -x "$bin" ]]; then skip "s11: macrec 바이너리 없음 (install.sh)"; return; fi
+  local dir="$SCRATCH/shots" out n missing=""
+  out=$("$bin" web-window "$dir" 2>&1)
+  # 아홉 화면 = 빈 라이브러리 / 목록+트랜스크립트(회의 머리 포함) / 좁은 창 / 월 그리드 /
+  # 다이제스트 공간안 / 요약 문서 / 보기 옵션 / 상태 / 한국어. 각각이 실제 사용자가 도달하는
+  # 화면이고, 하나라도 비면 그 경로가 죽은 것이다. 한국어 한 장은 번역이 화면에 어떻게 앉는지를
+  # (줄바꿈, 폭, 잘림) 보기 위한 것 — 셀프테스트는 문자열만 보고 폭은 못 본다.
+  for f in empty default small crowded month digest summary view status korean nomatch timeline audio; do
+    [[ -s "$dir/$f.png" ]] || missing="$missing $f"
+  done
   n=$(find "$dir" -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
-  today_n=$(find "$today" -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
-  if print -r -- "$out" | grep -q "library-snapshot: 18 shots" && [[ "$n" -eq 18 ]] \
-     && print -r -- "$today_out" | grep -q "today-snapshot: Retry route PASS" \
-     && print -r -- "$today_out" | grep -q "today-snapshot: 2 shot" && [[ "$today_n" -eq 2 ]] \
-     && [[ -s "$dir/light/month/library.png" && -s "$dir/light/month-wide/library.png" \
-        && -s "$dir/dark/month-small/library.png" \
-        && -s "$dir/light/summary/library-web.png" && -s "$dir/dark/summary/library-web.png" \
-        && -s "$today/light/today.png" && -s "$today/dark/today.png" ]]; then
-    pass "s11: snapshots are non-blank and Retry opens Library through the production route"
+  if print -r -- "$out" | grep -q "web-window: 13 shots" && [[ "$n" -eq 13 && -z "$missing" ]]; then
+    pass "s11: 비어 있지 않은 열세 화면 (빈 상태·목록·좁은 창·칩 다섯·월·다이제스트·타임라인·요약·오디오·보기·상태·한국어·검색 없음)"
   else
-    fail "s11: snapshots — Library: $(print -r -- "$out" | tail -2 | tr '\n' ' ') (png count=$n); Today: $(print -r -- "$today_out" | tail -2 | tr '\n' ' ') (png count=$today_n)"
+    fail "s11: web-window — $(print -r -- "$out" | tail -2 | tr '\n' ' ') (png=$n, 없음:$missing)"
+  fi
+}
+
+# ---- s13 — 웹 창의 클릭이 실제로 앱까지 온다 (설치된 바이너리, 진짜 WKWebView) -----------------
+# 셀프테스트는 URL→이벤트 매핑만 본다. 그건 "우리가 만든 문자열을 우리가 해석한다"는 확인이지,
+# 링크가 눌리는지 스킴이 네비게이션까지 살아 오는지는 말해주지 않는다. 이 앱에서 반복된 결함이
+# "눌러도 아무 일 없음"이라 그 한 칸을 실제로 건넌다 — 실제로 행 키의 '#'가 %23으로 깨지는 것을
+# 이 검사가 잡았고, 셀프테스트는 통과하고 있었다.
+s13() {
+  print -r -- "s13: 웹 창 클릭 왕복 (행/레일/보기/필터)"
+  local bin="/Applications/macrec.app/Contents/MacOS/macrec"
+  [[ -x "$bin" ]] || bin="./macrec-stage.app/Contents/MacOS/macrec"
+  if [[ ! -x "$bin" ]]; then skip "s13: macrec 바이너리 없음"; return; fi
+  local out n; out=$("$bin" web-click 2>&1)
+  # 컨트롤 수를 센다. "모든 컨트롤이 이벤트를 돌려준다"만 보면, 프로브가 아무것도 안 눌러도
+  # 그 줄은 나온다 — 화면에서 컨트롤이 사라진 회귀를 통과시킨다.
+  n=$(print -r -- "$out" | grep -c '✓')
+  if print -r -- "$out" | grep -q '✗'; then
+    fail "s13: 클릭이 이벤트로 오지 않는다 — $(print -r -- "$out" | grep '✗' | tr '\n' ' ')"
+  elif (( n >= 16 )); then
+    pass "s13: ${n}개 컨트롤이 모두 이벤트로 돌아온다"
+  else
+    fail "s13: 확인된 컨트롤이 ${n}개뿐이다 (16개 이상이어야 한다 — 화면에서 사라진 것이 있다)"
   fi
 }
 
@@ -450,11 +472,41 @@ s12() {
   fi
 }
 
-# ---- s13 — codex summary outside a Git repo (reproduces the launchd cwd failure) ------------------
-s13() {
-  print -r -- "s13: summary-shaped codex run outside a Git repo (real CLI, --skip-git-repo-check)"
+# ---- s14 — 이 기계의 REAL 라이브러리를 실제로 그린다 -------------------------------------------
+# 픽스처는 여섯 줄이고 실제는 수백 줄이다. 긴 제목이 어떻게 잘리는지, 날짜가 수십 개일 때 목록이
+# 어떤지, 실제 트랜스크립트의 머리가 읽히는지는 픽스처로 영원히 안 보인다 — 스탬프 기준점이 30분씩
+# 어긋나던 결함도 실제 파일을 렌더해서야 나왔다. 경로는 앱 자신의 config에서 읽는다(추측 금지).
+s14() {
+  print -r -- "s14: 실제 라이브러리를 그린다 (이 기계의 진짜 트랜스크립트)"
+  local bin="/Applications/macrec.app/Contents/MacOS/macrec"
+  [[ -x "$bin" ]] || bin="./macrec-stage.app/Contents/MacOS/macrec"
+  if [[ ! -x "$bin" ]]; then skip "s14: macrec 바이너리 없음"; return; fi
+  local tdir; tdir=$("$bin" config 2>/dev/null | sed -n 's/.*transcriptsDir=\(.*\)$/\1/p' | head -1)
+  if [[ -z "$tdir" || ! -d "$tdir" ]]; then skip "s14: transcriptsDir을 못 읽었다"; return; fi
+  if [[ -z $(find "$tdir" -name '*.md' -print -quit 2>/dev/null) ]]; then
+    skip "s14: 라이브러리가 비어 있다 ($tdir)"; return
+  fi
+  local dir="$SCRATCH/real" out
+  out=$(MR_TRANSCRIPTS_DIR="$tdir" "$bin" web-window "$dir" --real 2>&1)
+  # 기본 폭 / 좁은 창 / 월 / 요약 / 다이제스트. 좁은 창이 따로 있는 이유는 제목이 거기서만 잘리기
+  # 때문이고, 다이제스트는 이 창에서 가장 공들인 화면이기 때문이며, 요약은 실제 파일에서만 보이는
+  # 문제가 있었기 때문이다(제목 중복). 요약과 다이제스트도 필수다: 하네스가 일회용 저장소에서
+  # summaryOut/dailyDigestOut을 읽는 바람에 208개의 요약과 50개의 다이제스트가 통째로 사라진 채로
+  # 이 검사가 초록이었다 — 없어진 것을 SKIP도 FAIL도 아닌 침묵으로 넘기면 다시 그렇게 된다.
+  if print -r -- "$out" | grep -q "real ✓" && [[ -s "$dir/real.png" && -s "$dir/real-narrow.png" \
+     && -s "$dir/real-month.png" && -s "$dir/real-summary.png" && -s "$dir/real-digest.png" \
+     && -s "$dir/real-timeline.png" ]]; then
+    pass "s14: $(print -r -- "$out" | head -1 | sed 's/web-window --real: //') — 여섯 화면 모두 비어 있지 않다"
+  else
+    fail "s14: 실제 라이브러리 렌더 실패 — $(print -r -- "$out" | tail -2 | tr '\n' ' ')"
+  fi
+}
+
+# ---- s15 — codex summary outside a Git repo (reproduces the launchd cwd failure) ------------------
+s15() {
+  print -r -- "s15: summary-shaped codex run outside a Git repo (real CLI, --skip-git-repo-check)"
   local codex_bin; codex_bin=$(PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:$PATH" command -v codex 2>/dev/null || true)
-  if [[ -z "$codex_bin" ]]; then skip "s13: codex CLI not installed"; return; fi
+  if [[ -z "$codex_bin" ]]; then skip "s15: codex CLI not installed"; return; fi
   local tx="$SCRATCH/2026-07-19-1000-standup.md" out="$SCRATCH/2026-07-19-1000-standup-sum.md"
   print -r -- "[10:00:00] Me: Shipped the retry route and verified Codex outside Git." > "$tx"
   local prompt="Summarize this one-line transcript in one short bullet."
@@ -462,22 +514,22 @@ s13() {
   cmd+=" | codex exec --skip-git-repo-check --ephemeral --sandbox read-only --color never - > $(printf '%q' "$out.partial")"
   cmd+=" && { printf '# %s\\n\\n' '2026-07-19-1000-standup-sum'; cat $(printf '%q' "$out.partial"); } > $(printf '%q' "$out.partial2")"
   cmd+=" && mv $(printf '%q' "$out.partial2") $(printf '%q' "$out") && rm -f $(printf '%q' "$out.partial")"
-  if PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:$PATH" /bin/zsh -lc "$cmd" >"$SCRATCH/s13.log" 2>&1; then
+  if PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:$PATH" /bin/zsh -lc "$cmd" >"$SCRATCH/s15.log" 2>&1; then
     local head1 body
     head1=$(head -1 "$out" 2>/dev/null)
     body=$(tail -n +3 "$out" 2>/dev/null | tr -d '[:space:]')
     if [[ "$head1" == "# 2026-07-19-1000-standup-sum" && -n "$body" && ! -f "$out.partial" ]]; then
-      pass "s13: codex wrote + promoted summary outside Git ($(wc -c < "$out" | tr -d ' ') bytes)"
+      pass "s15: codex wrote + promoted summary outside Git ($(wc -c < "$out" | tr -d ' ') bytes)"
     else
-      fail "s13: output malformed — head1='$head1' body-empty=$([[ -z "$body" ]] && echo yes || echo no) partial-left=$([[ -f "$out.partial" ]] && echo yes || echo no)"
+      fail "s15: output malformed — head1='$head1' body-empty=$([[ -z "$body" ]] && echo yes || echo no) partial-left=$([[ -f "$out.partial" ]] && echo yes || echo no)"
     fi
   else
-    fail "s13: codex exited non-zero — $(head -3 "$SCRATCH/s13.log" | tr '\n' ' ')"
+    fail "s15: codex exited non-zero — $(head -3 "$SCRATCH/s15.log" | tr '\n' ' ')"
   fi
 }
 
 print -r -- "macrec QA (tier 2) — scratch: $SCRATCH"
-if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; s12; s13; else for s in "$@"; do "$s"; done; fi
+if [[ $# -eq 0 ]]; then s1; s2; s3; s4; s5; s6; s7; s8; s9; s10; s11; s12; s13; s14; s15; else for s in "$@"; do "$s"; done; fi
 print -r -- ""
 print -r -- "qa: $PASS passed, $FAIL failed, $SKIP skipped"
 [[ $FAIL -eq 0 ]] || exit 1
