@@ -27,7 +27,7 @@ enum WebChrome {
       background:var(--bg); color:var(--tx2);
       font:13px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;
       -webkit-font-smoothing:antialiased; word-break:keep-all;
-      display:grid; grid-template-columns:60px 282px 1fr;
+      display:grid; grid-template-columns:60px 282px 1fr; grid-template-rows:minmax(0,1fr);
     }
     ::-webkit-scrollbar{width:9px;height:9px}
     ::-webkit-scrollbar-thumb{background:#3A3A41;border-radius:5px;border:2px solid transparent;background-clip:content-box}
@@ -37,7 +37,7 @@ enum WebChrome {
 
     /* ---- rail ---- */
     .rail{background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;
-          align-items:center;padding-top:46px}
+          align-items:center;padding-top:46px;min-height:0}
     .nav{width:40px;height:40px;display:flex;align-items:center;justify-content:center;border-radius:8px;
          color:var(--dim);margin-bottom:8px;cursor:default}
     .nav:hover{background:#1E1E22;color:var(--tm)}
@@ -51,7 +51,8 @@ enum WebChrome {
     @keyframes br{50%{opacity:.35}}
 
     /* ---- list ---- */
-    .list{background:var(--bg);border-right:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
+    .list{background:var(--bg);border-right:1px solid var(--line);display:flex;flex-direction:column;
+          min-width:0;min-height:0}
     .lhead{display:flex;gap:8px;padding:46px 15px 11px;border-bottom:1px solid var(--line);flex:none}
     .seg{display:inline-flex;flex:none;border-radius:7px;overflow:hidden;font-size:12px;background:var(--seg)}
     .seg a{padding:5px 10px;display:flex;align-items:center;color:var(--dim);cursor:default}
@@ -65,7 +66,7 @@ enum WebChrome {
     .lhead .chip{margin-left:auto}
     .chip:hover{border-color:#3E3E46;color:var(--tm)}
     .chip.on{background:var(--sigbg);border-color:var(--sigbg);color:var(--sig);font-weight:600}
-    .srow{display:flex;align-items:center;gap:6px;padding:9px 15px 0}
+    .srow{display:flex;align-items:center;gap:6px;padding:9px 15px 10px;border-bottom:1px solid #222228}
     .sfield{flex:1;min-width:0;background:var(--seg);border:1px solid transparent;border-radius:7px;
             color:var(--tx2);font:12.5px -apple-system,sans-serif;padding:6px 9px;outline:none}
     .sfield::placeholder{color:#8E8E99}
@@ -103,14 +104,14 @@ enum WebChrome {
     .listempty{padding:40px 20px;text-align:center;color:var(--dim);font-size:12.5px}
 
     /* ---- document ---- */
-    .doc{background:var(--doc);overflow-y:auto;min-width:0;padding:46px 34px 60px}
+    .doc{background:var(--doc);overflow-y:auto;min-width:0;min-height:0;padding:46px 34px 60px}
     .doc h1{font-size:25px;font-weight:640;letter-spacing:-.02em;color:var(--tx);margin-bottom:13px;
             word-break:normal;text-wrap:balance}
-    .doc h2{font-size:12.5px;font-weight:700;letter-spacing:.08em;color:var(--tx);margin:22px 0 8px}
-    .doc h3{font-size:14px;font-weight:640;color:var(--tx);margin:16px 0 6px}
-    .doc p{margin-bottom:.65em}
-    .doc ul,.doc ol{margin:0 0 .7em 1.35em}
-    .doc li{margin:.2em 0}
+    .doc h2{font-size:12.5px;font-weight:700;letter-spacing:.08em;color:var(--tx);margin:26px 0 10px}
+    .doc h3{font-size:14px;font-weight:640;color:var(--tx);margin:18px 0 6px}
+    .doc p{margin-bottom:.75em;line-height:1.65}
+    .doc ul,.doc ol{margin:0 0 .85em 1.35em}
+    .doc li{margin:.42em 0;line-height:1.65}
     .doc li::marker{color:var(--dim)}
     .doc code{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;background:#1E1E23;
               padding:1px 5px;border-radius:4px;color:var(--tm)}
@@ -198,9 +199,10 @@ enum WebChrome {
     .strip .ln{position:absolute;left:0;right:0;top:16px;height:1px;background:#2A2A30}
     .strip .b{position:absolute;top:8px;height:17px;border-radius:4px;background:#3B3B44}
     .strip .b.long{background:#E2E2E7;top:3px;height:27px}
-    .strip .b b{position:absolute;inset:0;display:flex;align-items:center;padding:0 7px;font:11px/1 -apple-system,sans-serif;
-                font-weight:500;color:#17171A;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-    .strip .b:not(.long) b{color:var(--tx2)}
+    .strip .b b{position:absolute;inset:0;display:block;line-height:27px;padding:0 7px;
+                font-size:11px;font-family:-apple-system,sans-serif;font-weight:500;color:#17171A;
+                overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    .strip .b:not(.long) b{color:var(--tx2);line-height:17px}
     /* 눈금은 막대 아래 자기 줄에 — 막대와 같은 높이에 두면 글자가 막대 위에 얹혀 뭉갠다 */
     .strip{height:52px}
     .strip .ticks{position:absolute;left:0;right:0;top:34px;height:14px}

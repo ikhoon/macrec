@@ -1493,4 +1493,7 @@ func librarySelftests(_ check: (String, Bool) -> Void) {
     }
 
     // Seek links drive the player (wiring): click → lazy-load, seek (clamped), play — muted here.
+    check("web chrome: grid row and .doc constrain height so long summaries scroll",
+          WebChrome.css.contains("grid-template-rows:minmax(0,1fr)")
+              && WebChrome.css.contains(".doc{background:var(--doc);overflow-y:auto;min-width:0;min-height:0"))
 }
